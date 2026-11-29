@@ -17,6 +17,7 @@ This repo is a public snapshot of a privately run, customized build of Amuse. Th
 - **Lean local voice** - speech synthesis and transcription run on local services instead of cloud voice APIs.
 - **Provider and model changes for local inference** - upstream assumes a single hosted API. This fork generalizes the provider layer: local OpenAI-compatible servers (oMLX, LM Studio) are first-class providers alongside cloud ones, over both the Responses API and Chat Completions, and model calls can route through a local redacting egress gate on the way out. Requests to the gate use a plain HTTP client because the gate rejects browser-style request headers.
 - **Compaction fallback** - when summarizing an over-long chat history fails, the run falls back to trimming the history instead of failing.
+- **Run-completion guards** - the agent loop no longer ends runs silently: if a run exhausts its tool steps without producing an answer, a final tools-disabled pass answers from the results already gathered; a run may not end on a promise to act without acting; repeated calls to the same tool steer the model back to the results it already has; generation requests carry anti-repetition penalties; and the history-trim fallback pins the original task statement and the current request so neither is lost.
 
 ### Models this build has been run and tested on
 

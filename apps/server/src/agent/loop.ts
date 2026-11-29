@@ -491,9 +491,13 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
     const unresolvedToolErrors = new Map<string, string>();
     let zeroCallGuardUsed = false;
     let errorHonestyUsed = false;
+    let promiseGuardUsed = false;
+    const callCounts = new Map<string, number>();
+    const repeatNoted = new Set<string>();
     let stepIdxCounter = 0;
     const LOOKUP_VERBS = /\b(check|list|search|get|find|show)\b|\blook(?:ing)?\s+up\b/i;
     const CONNECTED_TERMS = /\b(composio|gmail|google accounts?|calendar|windmill|umbrel|mcp|connectors?|connected accounts?)\b/i;
+    const PROMISE_RE = /\b(let me (?!know\b)|i'll|i will|i'm going to|i am going to)\b/i;
     const CLAIMED_ACTION_RE =
       /\b(?:i(?:'ve| have)\s+(?:created|added|saved|scheduled|updated|deleted|removed|sent|booked|commissioned|set up|built)|(?:goal|space|reminder|task|workflow)\s+(?:has been\s+)?(?:created|saved|added|scheduled|built|updated))\b/i;
     const ACTION_REQUEST_RE =
@@ -616,6 +620,14 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
           continueWith(`Tool ${errTool} failed with: ${errMsg}. Either retry with corrected arguments, or tell the user it failed and quote the error.`);
           continue;
         }
+        if (!ar.signal.stopped && !promiseGuardUsed && toolCallsMade > 0 && stepText.trim().length < 300 && PROMISE_RE.test(stepText)) {
+          promiseGuardUsed = true;
+          logger.info({ runId: ar.runId, chatId }, "promise guard fired");
+          continueWith(
+            "Your last message was a promise to act, not the action itself. Do the work now with your tools. If something genuinely blocks you, name the blocker plainly instead of promising to continue.",
+          );
+          continue;
+        }
         if (!ar.signal.stopped && !background && stepText.trim()) {
           const ht = await verifyReply({
             convId: hardtruthConvId,
@@ -685,6 +697,7 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
         }),
       );
       toolCallsMade += realCalls.length;
+      for (const c of realCalls) callCounts.set(c.name, (callCounts.get(c.name) ?? 0) + 1);
       for (let i = 0; i < realCalls.length; i++) {
         let parsed: unknown = null;
         try {
@@ -708,10 +721,46 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
       }
       const outputs: Msg[] = results.map((r) => ({ role: "tool", tool_call_id: r.id, content: r.content }));
       msgs.push(...outputs);
+      for (const [toolName, count] of callCounts) {
+        if (count >= 8 && !repeatNoted.has(toolName)) {
+          repeatNoted.add(toolName);
+          logger.info({ runId: ar.runId, chatId, tool: toolName, count }, "repeat-call note fired");
+          msgs.push({
+            role: "user",
+            content: `You have called ${toolName} ${count} times in this run. Do not keep repeating it — use the results you already have to answer, or change approach entirely.`,
+          });
+        }
+      }
       parts.push({ type: "tool_history", messages: [callMessage, ...outputs] });
       replayedUntrusted ||= hasUntrustedHistory([{ parts }]);
       await db.update(messagesTable).set({ parts }).where(eq(messagesTable.id, assistant!.id));
       await setStatus(userId, thinkingLabel);
+    }
+    // Forced wrap-up: if every step ended in tool calls, the loop exits with
+    // no answer text and the run would end in silence. Force one final
+    // tools-disabled completion that must answer from the results gathered.
+    if (!ar.signal.stopped && status === "done" && !text.trim() && toolCallsMade > 0) {
+      logger.info({ runId: ar.runId, chatId, toolCallsMade }, "forced wrap-up fired");
+      const wrap = await chat({
+        model: CHAT_MODELS.agent,
+        messages: [
+          ...msgs,
+          {
+            role: "user",
+            content:
+              "You have run out of tool steps. Do not call any tools. Answer my original request now, using only the tool results already above. If the results are incomplete, say what you found and what is still missing.",
+          },
+        ],
+        maxTokens: AGENT_MAX_OUTPUT_TOKENS,
+        reasoning,
+        signal: ar.signal,
+      });
+      tokensIn += wrap.tokensIn;
+      tokensOut += wrap.tokensOut;
+      await record(userId, wrap);
+      text = wrap.text.trim()
+        ? wrap.text
+        : "I ran out of steps before I could finish. The tool results above are what I gathered — ask me to continue and I will pick up from there.";
     }
   } catch (e) {
     status = "error";

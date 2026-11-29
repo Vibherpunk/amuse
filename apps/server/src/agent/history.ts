@@ -23,6 +23,24 @@ export function trimToolOutputs(messages: HistoryMessage[]) {
 
 const historyKey = (messages: HistoryMessage[]) => createHash("sha256").update(JSON.stringify(messages)).digest("hex");
 
+/** User messages inside the dropped slice [1, split) that must survive a trim:
+ * the first user message (it states the task) and the most recent user message
+ * (the current request). Dropping either loses what the user actually asked. */
+export function pinnedUserMessages(messages: HistoryMessage[], split: number): HistoryMessage[] {
+  let first = -1;
+  let last = -1;
+  messages.forEach((m, i) => {
+    if (m.role !== "user") return;
+    if (first < 0) first = i;
+    last = i;
+  });
+  const pinned: HistoryMessage[] = [];
+  for (const idx of [first, last]) {
+    if (idx > 0 && idx < split && !pinned.includes(messages[idx])) pinned.push(messages[idx]);
+  }
+  return pinned;
+}
+
 export async function compactHistory(messages: HistoryMessage[], attempted: Set<string>, summarize: (older: HistoryMessage[]) => Promise<string>) {
   const unchanged = { messages, changed: false, summarized: false };
   if (approximateTokens(messages) <= CONTEXT_TOKENS) return unchanged;
@@ -48,7 +66,8 @@ export async function compactHistory(messages: HistoryMessage[], attempted: Set<
   } catch {
     // A failed summary must never kill the run: fall back to the trimmed
     // history with the older slice dropped (system + recent window only).
-    const fallback: HistoryMessage[] = [trimmed[0], ...trimmed.slice(split)];
+    // The task statement and the current request stay pinned (see above).
+    const fallback: HistoryMessage[] = [trimmed[0], ...pinnedUserMessages(trimmed, split), ...trimmed.slice(split)];
     if (approximateTokens(fallback) >= approximateTokens(trimmed)) return result;
     attempted.add(historyKey(fallback));
     return { messages: fallback, changed: true, summarized: false };

@@ -180,6 +180,8 @@ export interface ChatOpts {
   tools?: Tool[];
   toolChoice?: "auto" | "required";
   maxTokens?: number;
+  frequencyPenalty?: number;
+  presencePenalty?: number;
   json?: boolean;
   onText?: (delta: string) => void;
   signal?: { stopped: boolean };
@@ -217,6 +219,8 @@ async function chatOnceChatCompletions(o: ChatOpts): Promise<LlmResult> {
     ...(o.tools?.length ? { tools: o.tools } : {}),
     ...(o.tools?.length && o.toolChoice === "required" ? { tool_choice: "required" } : {}),
     ...(o.maxTokens ? { max_tokens: o.maxTokens } : {}),
+    frequency_penalty: o.frequencyPenalty ?? 0.3,
+    presence_penalty: o.presencePenalty ?? 0.2,
     reasoning_effort: REASONING_EFFORT,
     ...(o.json ? { response_format: { type: "json_object" } } : {}),
   };
@@ -318,6 +322,8 @@ async function chatOnce(o: ChatOpts): Promise<LlmResult> {
     reasoning: { effort: REASONING_EFFORT },
     store: false,
     ...(o.maxTokens ? { max_output_tokens: o.maxTokens } : {}),
+    frequency_penalty: o.frequencyPenalty ?? 0.3,
+    presence_penalty: o.presencePenalty ?? 0.2,
     ...(o.tools?.length && o.toolChoice === "required" ? { tool_choice: "required" } : {}),
     ...(o.json ? { text: { format: { type: "json_object" } } } : {}),
   };
