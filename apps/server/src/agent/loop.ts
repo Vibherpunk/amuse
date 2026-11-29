@@ -314,6 +314,9 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
   let text = "";
   let status = "done";
   let error: string | null = null;
+  let toolCallsMade = 0;
+  let promiseGuardUsed = false;
+  const PROMISE_RE = /\b(let me (?!know\b)|i'll|i will|i'm going to|i am going to)\b/i;
   let msgs: Msg[] = [];
   let compacted = false;
   let replayedUntrusted = false;
@@ -444,6 +447,27 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
           msgs.push({ role: "assistant", content: stepText });
           continue;
         }
+        // Promise guard: a run that did tool work may not end on a short
+        // promise to act ("Let me search for it") — that text reads as a
+        // finished reply, but no action followed it. Give the model one
+        // corrective turn to do the work or name the blocker plainly.
+        if (!ar.signal.stopped && !promiseGuardUsed && toolCallsMade > 0 && stepText.trim().length < 300 && PROMISE_RE.test(stepText)) {
+          promiseGuardUsed = true;
+          logger.info({ runId: ar.runId, chatId }, "promise guard fired");
+          // Roll the promise back out of the saved answer text.
+          if (stepText && text.endsWith(stepText)) {
+            text = text.slice(0, text.length - stepText.length);
+            if (sep && text.endsWith(sep)) text = text.slice(0, text.length - sep.length);
+          }
+          reasoning.push({ messageIndex: msgs.length, items: res.reasoning });
+          msgs.push({ role: "assistant", content: stepText });
+          msgs.push({
+            role: "user",
+            content:
+              "Your last message was a promise to act, not the action itself. Do the work now with your tools. If something genuinely blocks you, name the blocker plainly instead of promising to continue.",
+          });
+          continue;
+        }
         break;
       }
       const callMessage: Msg = {
@@ -483,10 +507,41 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
       );
       const outputs: Msg[] = results.map((r) => ({ role: "tool", tool_call_id: r.id, content: r.content }));
       msgs.push(...outputs);
+      toolCallsMade += realCalls.length;
       parts.push({ type: "tool_history", messages: [callMessage, ...outputs] });
       replayedUntrusted ||= hasUntrustedHistory([{ parts }]);
       await db.update(messagesTable).set({ parts }).where(eq(messagesTable.id, assistant!.id));
       await setStatus(userId, thinkingLabel);
+    }
+    // Forced wrap-up: a run that spent its steps on tool calls and produced
+    // no answer text must not end with an empty reply. Give the model one
+    // final tools-disabled completion over the results it already gathered.
+    if (!ar.signal.stopped && status === "done" && !text.trim() && toolCallsMade > 0) {
+      logger.info({ runId: ar.runId, chatId, toolCallsMade }, "forced wrap-up fired");
+      try {
+        const wrap = await chat({
+          model: CHAT_MODELS.agent,
+          messages: [
+            ...msgs,
+            {
+              role: "user",
+              content:
+                "You have run out of tool steps. Do not call any tools. Answer my original request now, using only the tool results already above. If the results genuinely do not contain the answer, say what you found and what is missing.",
+            },
+          ],
+          reasoning,
+          signal: ar.signal,
+        });
+        tokensIn += wrap.tokensIn;
+        tokensOut += wrap.tokensOut;
+        await record(userId, wrap);
+        text = wrap.text.trim();
+      } catch (e) {
+        logger.warn({ err: e, runId: ar.runId }, "forced wrap-up failed");
+      }
+      if (!text.trim()) {
+        text = "I ran out of steps before I could finish. The tool results above are what I gathered — ask me to continue and I will pick up from there.";
+      }
     }
   } catch (e) {
     status = "error";
