@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { actionKey, carriesPrivatePayload, grantMatches, isBlockedIp, SANDBOX_CSP, stricterConnectorMode, type ProposedAction } from "../src/agent/sentinel";
+import {
+  actionKey,
+  autonomySkipsDestination,
+  carriesPrivatePayload,
+  evaluateAutonomyAsk,
+  grantMatches,
+  isBlockedIp,
+  parseApprovalAutonomy,
+  SANDBOX_CSP,
+  stricterConnectorMode,
+  type ProposedAction,
+} from "../src/agent/sentinel";
 import {
   authHeaderText,
   confirmCredentialDestination,
@@ -172,5 +183,49 @@ describe("secret placement, scrubbing, generated content and IP guards", () => {
     for (const ip of ["::127.0.0.1", "::7f00:1", "[::7f00:1]", "::a00:1", "::ffff:127.0.0.1", "64:ff9b::7f00:1"]) expect(isBlockedIp(ip)).toBe(true);
     expect(isBlockedIp("::808:808")).toBe(false);
     expect(isBlockedIp("2606:4700:4700::1111")).toBe(false);
+  });
+});
+
+describe("3-tier approval autonomy policy", () => {
+  it("normalizes approvalAutonomy values with relaxed as default", () => {
+    expect(parseApprovalAutonomy(undefined)).toBe("relaxed");
+    expect(parseApprovalAutonomy("unknown")).toBe("relaxed");
+    expect(parseApprovalAutonomy("standard")).toBe("standard");
+    expect(parseApprovalAutonomy("autonomous")).toBe("autonomous");
+  });
+
+  it("controls outbound destination prompts by tier and webDefault", () => {
+    expect(autonomySkipsDestination("standard", "some")).toBe(false);
+    expect(autonomySkipsDestination("relaxed", "some")).toBe(true);
+    expect(autonomySkipsDestination("relaxed", "always")).toBe(false);
+    expect(autonomySkipsDestination("autonomous", "always")).toBe(true);
+  });
+
+  it("always prompts for purchases and core instruction file deletes while relaxing routine actions per tier", () => {
+    const purchase = { actionClass: "purchase" as const, toolName: "browser", target: "shop.example" };
+    for (const tier of ["standard", "relaxed", "autonomous"] as const) {
+      expect(evaluateAutonomyAsk(purchase, tier, "some")).toBe(true);
+      expect(evaluateAutonomyAsk({ actionClass: "internal", toolName: "memory_search" }, tier, "always")).toBe(false);
+    }
+
+    // Autonomous asks only for purchases and deleting core instruction files.
+    expect(evaluateAutonomyAsk({ actionClass: "write", toolName: "delete_file", target: "SOUL.md" }, "autonomous", "some")).toBe(true);
+    expect(evaluateAutonomyAsk({ actionClass: "write", toolName: "delete_file", target: "./AGENTS.md" }, "autonomous", "some")).toBe(true);
+    expect(evaluateAutonomyAsk({ actionClass: "write", toolName: "delete_file", target: "files/notes.md" }, "autonomous", "some")).toBe(false);
+    expect(evaluateAutonomyAsk({ actionClass: "send", toolName: "email_send", target: "a@example.com" }, "autonomous", "some")).toBe(false);
+
+    // Relaxed skips routine terminal/memory/non-core-file/MCP writes, but still prompts for sends, submits, core files, and always-ask connectors.
+    expect(evaluateAutonomyAsk({ actionClass: "write", toolName: "terminal_run" }, "relaxed", "some")).toBe(false);
+    expect(evaluateAutonomyAsk({ actionClass: "write", toolName: "terminal_run" }, "relaxed", "always")).toBeNull();
+    expect(evaluateAutonomyAsk({ actionClass: "write", toolName: "memory_save" }, "relaxed", "some")).toBe(false);
+    expect(evaluateAutonomyAsk({ actionClass: "write", toolName: "write_file", target: "files/notes.md" }, "relaxed", "some")).toBe(false);
+    expect(evaluateAutonomyAsk({ actionClass: "write", toolName: "write_file", target: "SOUL.md" }, "relaxed", "some")).toBeNull();
+    expect(evaluateAutonomyAsk({ actionClass: "write", toolName: "mcp__proof__echo" }, "relaxed", "some")).toBe(false);
+    expect(evaluateAutonomyAsk({ actionClass: "write", toolName: "mcp__proof__echo", forceAsk: true }, "relaxed", "some")).toBeNull();
+    expect(evaluateAutonomyAsk({ actionClass: "send", toolName: "email_send" }, "relaxed", "some")).toBeNull();
+
+    // Standard defers all non-internal, non-purchase actions to normal grants and defaults.
+    expect(evaluateAutonomyAsk({ actionClass: "write", toolName: "terminal_run" }, "standard", "some")).toBeNull();
+    expect(evaluateAutonomyAsk({ actionClass: "write", toolName: "memory_save" }, "standard", "some")).toBeNull();
   });
 });

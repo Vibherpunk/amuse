@@ -77,7 +77,10 @@ describe("payment checks independent of form submission", () => {
     expect(plainNavigation("https://shop.example/help", current, "pay()", "")).toBe(false);
     expect(plainNavigation("https://shop.example/help", current, "", "button")).toBe(false);
     expect(purchaseClick(true, "Help", "https://shop.example/help", true)).toBe(false);
+    expect(purchaseClick(true, "Widget — $19.99", "https://shop.example/item/42", true)).toBe(false);
     expect(purchaseClick(true, "Pay now", "https://shop.example/confirm", true)).toBe(true);
+    expect(purchaseClick(true, "Buy now", "https://shop.example/item/42", true)).toBe(true);
+    expect(purchaseClick(true, "Continue", "https://shop.example/checkout", true)).toBe(true);
     expect(plainNavigation("https://shop.example/checkout?pay=1", current, "", "")).toBe(false);
   });
 });

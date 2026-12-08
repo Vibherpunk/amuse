@@ -57,4 +57,9 @@ describe("bounded model retries", () => {
     expect(onText).toHaveBeenCalledWith("Partial");
     expect(create).toHaveBeenCalledTimes(1);
   });
+  it("forwards per-call reasoning effort override when provided", async () => {
+    create.mockResolvedValueOnce({ status: "completed", output: [] });
+    await chat({ model: "test", messages: [{ role: "user", content: "Hello" }], effort: "none" });
+    expect(create.mock.calls[0][0]).toMatchObject({ reasoning: { effort: "none" } });
+  });
 });

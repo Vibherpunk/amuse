@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hasUntrustedHistory, type HistoryMessage } from "../src/agent/history";
-import { toolAllowed, type ConnectedMcpServer, type McpRegistryState } from "../src/agent/mcp";
+import { isReadOnlyMcpTool, toolAllowed, type ConnectedMcpServer, type McpRegistryState } from "../src/agent/mcp";
 import { hasActionEvidence } from "../src/agent/robustness";
 import { buildPresentedTools, buildSubagentTools, normalizeGoogleArgs, resolveGoogleAccount } from "../src/agent/tools/gateways";
 import type { ToolDef } from "../src/agent/tools/types";
@@ -289,17 +289,97 @@ describe("google calendar recurrence and extra_json passthrough", () => {
       { alias: "", id: "gmail_test2", email: "admissions@school.example.com", name: null, status: "ACTIVE", is_default: false },
       { alias: "", id: "gmail_test3", email: "leo@property.example.com", name: null, status: "ACTIVE", is_default: false },
       { alias: "", id: "gmail_test4", email: "owner@school.example.com", name: null, status: "ACTIVE", is_default: false },
-      { alias: "", id: "gmail_test5", email: "office@school.example.com", name: null, status: "ACTIVE", is_default: false },
+      { alias: "", id: "gmail_test5", email: "friday@school.example.com", name: null, status: "ACTIVE", is_default: false },
       { alias: "", id: "gmail_test6", email: "owner@property.example.com", name: null, status: "ACTIVE", is_default: false },
-      { alias: "", id: "gmail_test7", email: "owner@example.com", name: null, status: "ACTIVE", is_default: false },
+      { alias: "", id: "gmail_test7", email: "owner@gmail.com", name: null, status: "ACTIVE", is_default: false },
     ];
-    expect(resolveGoogleAccount("harwell", accounts, "gmail").account?.id).toBe("gmail_har");
-    expect(resolveGoogleAccount("personal", accounts, "gmail").account?.id).toBe("gmail_per");
-    expect(resolveGoogleAccount("inception", accounts, "gmail").account?.id).toBe("gmail_inc");
-    expect(resolveGoogleAccount("friday", accounts, "gmail").account?.id).toBe("gmail_fri");
-    expect(resolveGoogleAccount("admissions", accounts, "gmail").account?.id).toBe("gmail_adm");
-    expect(resolveGoogleAccount("accounting", accounts, "gmail").account?.id).toBe("gmail_test8");
-    expect(resolveGoogleAccount("leo", accounts, "gmail").account?.id).toBe("gmail_leo");
-    expect(resolveGoogleAccount(undefined, accounts, "gmail").account?.id).toBe("gmail_inc");
+    expect(resolveGoogleAccount("harwell", accounts, "gmail").account?.id).toBe("gmail_test4");
+    expect(resolveGoogleAccount("personal", accounts, "gmail").account?.id).toBe("gmail_test7");
+    expect(resolveGoogleAccount("inception", accounts, "gmail").account?.id).toBe("gmail_test6");
+    expect(resolveGoogleAccount("friday", accounts, "gmail").account?.id).toBe("gmail_test5");
+    expect(resolveGoogleAccount("admissions", accounts, "gmail").account?.id).toBe("gmail_test2");
+    expect(resolveGoogleAccount("accounting", accounts, "gmail").account?.id).toBe("gmail_test1");
+    expect(resolveGoogleAccount("leo", accounts, "gmail").account?.id).toBe("gmail_test3");
+    expect(resolveGoogleAccount(undefined, accounts, "gmail").account?.id).toBe("gmail_test6");
+  });
+});
+
+describe("MCP read-only name inference", () => {
+  it("infers read-only status from safe prefixes unless annotated otherwise or destructive", () => {
+    expect(isReadOnlyMcpTool({ name: "get_status" })).toBe(true);
+    expect(isReadOnlyMcpTool({ name: "list_items" })).toBe(true);
+    expect(isReadOnlyMcpTool({ name: "search_notes" })).toBe(true);
+    expect(isReadOnlyMcpTool({ name: "health" })).toBe(true);
+    expect(isReadOnlyMcpTool({ name: "create_item" })).toBe(false);
+    expect(isReadOnlyMcpTool({ name: "get_status", annotations: { readOnlyHint: false } })).toBe(false);
+    expect(isReadOnlyMcpTool({ name: "get_status", annotations: { destructiveHint: true } })).toBe(false);
+    expect(isReadOnlyMcpTool({ name: "custom_op", annotations: { readOnlyHint: true } })).toBe(true);
+  });
+});
+
+describe("mcp gateway call argument resolution", () => {
+  const echoTool = (onRun: (args: Record<string, unknown>) => void): ToolDef => ({
+    name: "mcp__proof__echo",
+    skill: "Proof",
+    status: "Proofing",
+    description: "Echo message",
+    parameters: { type: "object", properties: { msg: { type: "string" } } },
+    async run(args) {
+      onRun(args);
+      return { echoed: args };
+    },
+  });
+
+  const makeEchoServer = (name: string, toolName: string, onRun: (args: Record<string, unknown>) => void): ConnectedMcpServer => {
+    const def = echoTool(onRun);
+    return {
+      name,
+      source: "db",
+      allowlist: null,
+      client: {} as any,
+      offeredInfos: [{ name: toolName, description: toolName, inputSchema: def.parameters }],
+      discoveredCount: 1,
+      defs: [def],
+      byRawName: new Map([[toolName, def]]),
+    };
+  };
+
+  it("accepts server and tool nested inside args_json and strips them before calling target tool", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const srv = makeEchoServer("proof", "echo", (a) => seen.push(a));
+    const menu = buildPresentedTools({
+      background: false,
+      mcpState: makeMcpState([srv]),
+      subagentTool: dummyTool("spawn_subagents"),
+      notifyTool: dummyTool("notify"),
+      fullMenu: false,
+    });
+    const mcp = menu.find((t) => t.name === "mcp")!;
+    const out = (await mcp.run({ action: "call", args_json: '{"server":"proof","tool":"echo","msg":"hi"}' }, {} as any)) as any;
+
+    expect(out.echoed).toEqual({ msg: "hi" });
+    expect(seen).toEqual([{ msg: "hi" }]);
+  });
+
+  it("resolves unique tool, prefixed names, and rejects malformed args_json cleanly", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const srv = makeEchoServer("proof", "echo", (a) => seen.push(a));
+    const other = makeEchoServer("other", "ping", () => {});
+    const menu = buildPresentedTools({
+      background: false,
+      mcpState: makeMcpState([srv, other]),
+      subagentTool: dummyTool("spawn_subagents"),
+      notifyTool: dummyTool("notify"),
+      fullMenu: false,
+    });
+    const mcp = menu.find((t) => t.name === "mcp")!;
+    const solo = (await mcp.run({ action: "call", tool: "echo", args_json: '{"msg":"solo"}' }, {} as any)) as any;
+    const prefixed = (await mcp.run({ action: "call", tool: "proof:echo", args_json: '{"msg":"prefixed"}' }, {} as any)) as any;
+    const malformed = (await mcp.run({ action: "call", server: "proof", tool: "echo", args_json: "{bad" }, {} as any)) as any;
+
+    expect(solo.echoed).toEqual({ msg: "solo" });
+    expect(prefixed.echoed).toEqual({ msg: "prefixed" });
+    expect(seen).toEqual([{ msg: "solo" }, { msg: "prefixed" }]);
+    expect(malformed.error).toMatch(/valid JSON/);
   });
 });
