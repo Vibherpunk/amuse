@@ -1,6 +1,19 @@
 import OpenAI from "openai";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { MODELS, openaiApiKey, openaiBaseUrl, audioBaseUrl, audioApiKey, speechBaseUrl, speechApiKey, transcribeBaseUrl, transcribeApiKey, imageBaseUrl, imageApiKey, speechVoiceMap } from "./config";
+import {
+  MODELS,
+  openaiApiKey,
+  openaiBaseUrl,
+  audioBaseUrl,
+  audioApiKey,
+  speechBaseUrl,
+  speechApiKey,
+  transcribeBaseUrl,
+  transcribeApiKey,
+  imageBaseUrl,
+  imageApiKey,
+  speechVoiceMap,
+} from "./config";
 import { OWNER_ID } from "../middlewares/owner";
 
 export { MODELS };
@@ -30,7 +43,10 @@ function gateFetch(input: any, init: any): Promise<Response> {
     const headers: Record<string, string> = {};
     const addHeaders = (h: any) => {
       if (!h) return;
-      if (typeof h.forEach === "function") h.forEach((v: string, k: string) => { headers[k] = v; });
+      if (typeof h.forEach === "function")
+        h.forEach((v: string, k: string) => {
+          headers[k] = v;
+        });
       else if (Array.isArray(h)) for (const [k, v] of h) headers[k] = v;
       else for (const [k, v] of Object.entries(h)) headers[k] = String(v);
     };
@@ -50,14 +66,21 @@ function gateFetch(input: any, init: any): Promise<Response> {
       }
       const status = res.statusCode || 502;
       const noBody = status === 204 || status === 304;
-      resolve(new Response(noBody ? null : (Readable.toWeb(res as any) as any), {
-        status, statusText: res.statusMessage, headers: rh,
-      }));
+      resolve(
+        new Response(noBody ? null : (Readable.toWeb(res as any) as any), {
+          status,
+          statusText: res.statusMessage,
+          headers: rh,
+        }),
+      );
     });
     req.on("error", reject);
     const signal = init?.signal;
     if (signal) {
-      if (signal.aborted) { req.destroy(new Error("aborted")); return; }
+      if (signal.aborted) {
+        req.destroy(new Error("aborted"));
+        return;
+      }
       signal.addEventListener("abort", () => req.destroy(new Error("aborted")), { once: true });
     }
     if (body != null) req.write(body as any);

@@ -54,7 +54,9 @@ export const windmillTools: ToolDef[] = [
       if (ok === "deny") return { error: "Denied" };
       markUntrustedRead(ctx.runId);
       const rows = await wm("/flows/list");
-      const flows = (Array.isArray(rows) ? rows : []).slice(0, 100).map((f: any) => ({ path: f.path, summary: f.summary ?? "", edited_by: f.edited_by ?? undefined }));
+      const flows = (Array.isArray(rows) ? rows : [])
+        .slice(0, 100)
+        .map((f: any) => ({ path: f.path, summary: f.summary ?? "", edited_by: f.edited_by ?? undefined }));
       await ctx.activity("connector", `Listed ${flows.length} Windmill flows`, {}, "Windmill");
       return { untrusted_data: true, workspace: windmillWorkspace, flows };
     },
@@ -81,7 +83,9 @@ export const windmillTools: ToolDef[] = [
       if (ok === "deny") return { error: "Denied" };
       markUntrustedRead(ctx.runId);
       const rows = await wm("/scripts/list");
-      const scripts = (Array.isArray(rows) ? rows : []).slice(0, 100).map((s: any) => ({ path: s.path, summary: s.summary ?? "", language: s.language ?? undefined }));
+      const scripts = (Array.isArray(rows) ? rows : [])
+        .slice(0, 100)
+        .map((s: any) => ({ path: s.path, summary: s.summary ?? "", language: s.language ?? undefined }));
       await ctx.activity("connector", `Listed ${scripts.length} Windmill scripts`, {}, "Windmill");
       return { untrusted_data: true, workspace: windmillWorkspace, scripts };
     },
@@ -92,7 +96,9 @@ export const windmillTools: ToolDef[] = [
     status: "Starting a Windmill flow",
     description:
       "Run a flow in the person's Windmill workspace and return the job id. This starts real automation, so the person approves each run first. Use windmill_job_result with the returned job id to fetch the outcome.",
-    parameters: obj({ path: str("Flow path, e.g. f/folder/my_flow"), args: { type: "object", additionalProperties: true, description: "Flow arguments" } }, ["path"]),
+    parameters: obj({ path: str("Flow path, e.g. f/folder/my_flow"), args: { type: "object", additionalProperties: true, description: "Flow arguments" } }, [
+      "path",
+    ]),
     async run(a, ctx) {
       if (!configured()) return NOT_CONFIGURED;
       const flowPath = String(a.path ?? "").replace(/^\//, "");
@@ -123,7 +129,13 @@ export const windmillTools: ToolDef[] = [
     status: "Checking a Windmill job",
     subagentSafe: true,
     description: "Get the outcome of a Windmill job started earlier. Optionally wait a few seconds for it to finish.",
-    parameters: obj({ job_id: str("Job id returned by windmill_run_flow"), wait_seconds: { type: "number", description: "Wait up to this long for completion (default 0, max 25)" } }, ["job_id"]),
+    parameters: obj(
+      {
+        job_id: str("Job id returned by windmill_run_flow"),
+        wait_seconds: { type: "number", description: "Wait up to this long for completion (default 0, max 25)" },
+      },
+      ["job_id"],
+    ),
     async run(a, ctx) {
       if (!configured()) return NOT_CONFIGURED;
       const ok = await check({

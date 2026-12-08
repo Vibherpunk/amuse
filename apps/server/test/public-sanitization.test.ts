@@ -120,11 +120,7 @@ describe("AMUSE_ALLOWED_HOSTS and AMUSE_RUNTIME_NOTE", () => {
   it("parses comma-separated allowed hosts while rejecting blanks, wildcards, and invalid tokens", () => {
     expect(parseAllowedHosts(undefined)).toEqual([]);
     expect(parseAllowedHosts(" , , ")).toEqual([]);
-    expect(parseAllowedHosts("My-Host.local:3001, *, box.internal, bad host, foo/bar, 10.0.0.5:8080")).toEqual([
-      "my-host.local",
-      "box.internal",
-      "10.0.0.5",
-    ]);
+    expect(parseAllowedHosts("My-Host.local:3001, *, box.internal, bad host, foo/bar, 10.0.0.5:8080")).toEqual(["my-host.local", "box.internal", "10.0.0.5"]);
   });
 
   it("allows loopback hosts plus configured AMUSE_ALLOWED_HOSTS and blocks unlisted or cross-origin requests", () => {

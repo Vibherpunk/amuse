@@ -53,7 +53,16 @@ function handle(msg, transport) {
       if (name === "echo") return text(String(args.message ?? ""));
       if (name === "add") return text(String(Number(args.a ?? 0) + Number(args.b ?? 0)));
       if (name === "server_info")
-        return text(JSON.stringify({ server: "amuse-mcp-proof", transport, hostname: os.hostname(), platform: process.platform, node: process.version, pid: process.pid }));
+        return text(
+          JSON.stringify({
+            server: "amuse-mcp-proof",
+            transport,
+            hostname: os.hostname(),
+            platform: process.platform,
+            node: process.version,
+            pid: process.pid,
+          }),
+        );
       return text(`Unknown tool ${name}`, true);
     }
     default:
@@ -83,7 +92,9 @@ if (httpPort) {
       try {
         msg = JSON.parse(body);
       } catch {
-        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }));
+        res
+          .writeHead(400, { "content-type": "application/json" })
+          .end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }));
         return;
       }
       const reply = handle(msg, "http");
@@ -91,9 +102,7 @@ if (httpPort) {
         res.writeHead(202).end();
         return;
       }
-      res
-        .writeHead(200, { "content-type": "application/json", "mcp-session-id": "proof-stateless" })
-        .end(JSON.stringify(reply));
+      res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "proof-stateless" }).end(JSON.stringify(reply));
     });
   });
   server.listen(httpPort, "0.0.0.0", () => console.error(`amuse-mcp-proof http on :${httpPort}`));

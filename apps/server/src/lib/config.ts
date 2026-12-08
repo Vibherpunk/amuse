@@ -109,7 +109,10 @@ function loadMcpServers(): McpServerConfig[] {
     return parsed
       .filter(
         (s): s is McpServerConfig =>
-          !!s && typeof s.name === "string" && (s.transport === "http" || s.transport === "stdio") && (s.transport === "http" ? typeof s.url === "string" : typeof s.command === "string"),
+          !!s &&
+          typeof s.name === "string" &&
+          (s.transport === "http" || s.transport === "stdio") &&
+          (s.transport === "http" ? typeof s.url === "string" : typeof s.command === "string"),
       )
       .map((s) => {
         // A malformed allowlist is dropped (server behaves as unfiltered) rather than breaking the config.

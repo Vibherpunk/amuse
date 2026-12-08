@@ -69,18 +69,21 @@ router.get("/docs", async (req, res) => {
 
 router.post("/docs", async (req, res) => {
   const userId = uid(req);
-  const title = String(req.body?.title ?? "Untitled").trim().slice(0, 160) || "Untitled";
-  const emoji = String(req.body?.emoji ?? "📝").trim().slice(0, 16) || "📝";
+  const title =
+    String(req.body?.title ?? "Untitled")
+      .trim()
+      .slice(0, 160) || "Untitled";
+  const emoji =
+    String(req.body?.emoji ?? "📝")
+      .trim()
+      .slice(0, 16) || "📝";
   const blocks: DocBlock[] = Array.isArray(req.body?.blocks)
     ? normalizeBlocks(req.body.blocks)
     : typeof req.body?.markdown === "string"
       ? markdownToBlocks(req.body.markdown)
       : [{ id: makeBlockId(), type: "p", text: "" }];
   const slug = slugifyDoc(title);
-  const [doc] = await db
-    .insert(documentsTable)
-    .values({ userId, title, emoji, slug, blocks })
-    .returning();
+  const [doc] = await db.insert(documentsTable).values({ userId, title, emoji, slug, blocks }).returning();
   await syncDocToWorkspace(userId, doc!);
   publish(userId, { type: "refresh", what: "docs" });
   res.json({ doc });
@@ -158,8 +161,12 @@ router.post("/docs/:id/ask", async (req, res) => {
   const userId = uid(req);
   const id = idParam(req);
   const blockId = String(req.body?.blockId ?? "").trim();
-  const selection = String(req.body?.selection ?? "").trim().slice(0, 1000);
-  const instruction = String(req.body?.instruction ?? "").trim().slice(0, 2000);
+  const selection = String(req.body?.selection ?? "")
+    .trim()
+    .slice(0, 1000);
+  const instruction = String(req.body?.instruction ?? "")
+    .trim()
+    .slice(0, 2000);
   if (!blockId || !instruction) {
     res.status(400).json({ error: "blockId and instruction are required" });
     return;

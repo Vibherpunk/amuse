@@ -183,9 +183,7 @@ describe("toInput user turn coalescing for Gemma 4 template", () => {
       ],
       true,
     );
-    expect(res.input).toEqual([
-      { role: "user", content: "First message\n\nSecond message\n\nRespond with a single valid JSON object only." },
-    ]);
+    expect(res.input).toEqual([{ role: "user", content: "First message\n\nSecond message\n\nRespond with a single valid JSON object only." }]);
   });
 });
 

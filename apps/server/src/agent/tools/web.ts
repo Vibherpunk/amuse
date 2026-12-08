@@ -88,13 +88,18 @@ async function bingSearch(query: string, max: number) {
     if (!/^https?:\/\//.test(url)) continue;
     const title = decodeEntities(m[2].replace(/<[^>]+>/g, "")).trim();
     const rawSnippet = block.match(/<p[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? "";
-    const snippet = decodeEntities(rawSnippet.replace(/<[^>]+>/g, "")).trim().slice(0, 300);
+    const snippet = decodeEntities(rawSnippet.replace(/<[^>]+>/g, ""))
+      .trim()
+      .slice(0, 300);
     results.push({ title: title || url, url, snippet });
     if (results.length >= max) break;
   }
   return {
     results,
-    summary: results.map((r) => `- ${r.title}: ${r.snippet} (${r.url})`).join("\n").slice(0, 3000),
+    summary: results
+      .map((r) => `- ${r.title}: ${r.snippet} (${r.url})`)
+      .join("\n")
+      .slice(0, 3000),
   };
 }
 

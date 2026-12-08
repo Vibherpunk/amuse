@@ -113,13 +113,7 @@ export async function canDeliverProactive(
   return { allowed: true };
 }
 
-export async function recordProactiveDelivery(
-  userId: string,
-  source: string,
-  messageId: number,
-  summary: string,
-  trackingItemId?: number | null,
-) {
+export async function recordProactiveDelivery(userId: string, source: string, messageId: number, summary: string, trackingItemId?: number | null) {
   await db.insert(proactiveDeliveriesTable).values({
     userId,
     source,
@@ -166,7 +160,12 @@ export async function pollExternalEvents(
     const mc = await callRawMcpTool(
       "composio",
       "COMPOSIO_MANAGE_CONNECTIONS",
-      { toolkits: [{ name: "gmail", action: "list" }, { name: "googlecalendar", action: "list" }] },
+      {
+        toolkits: [
+          { name: "gmail", action: "list" },
+          { name: "googlecalendar", action: "list" },
+        ],
+      },
       userId,
     ).catch(() => null);
     const connResults = (mc?.parsed as any)?.data?.results ?? {};
@@ -247,7 +246,15 @@ export async function pollExternalEvents(
             const stateHash = eventStateHash({ account: meta.account, id, subject, from, labelIds: m.labelIds ?? [] });
             const inserted = await db
               .insert(proactiveEventsTable)
-              .values({ userId, source: "gmail", externalKey: extKey, stateHash, dayKey, status: "seen", payload: { account: meta.account, id, subject, from } })
+              .values({
+                userId,
+                source: "gmail",
+                externalKey: extKey,
+                stateHash,
+                dayKey,
+                status: "seen",
+                payload: { account: meta.account, id, subject, from },
+              })
               .onConflictDoNothing()
               .returning({ id: proactiveEventsTable.id });
             if (inserted.length > 0) {
@@ -272,7 +279,15 @@ export async function pollExternalEvents(
             const stateHash = eventStateHash({ account: meta.account, id, summary, start, status, updated: ev.updated ?? "" });
             const inserted = await db
               .insert(proactiveEventsTable)
-              .values({ userId, source: "calendar", externalKey: extKey, stateHash, dayKey, status: "seen", payload: { account: meta.account, id, summary, start, status } })
+              .values({
+                userId,
+                source: "calendar",
+                externalKey: extKey,
+                stateHash,
+                dayKey,
+                status: "seen",
+                payload: { account: meta.account, id, summary, start, status },
+              })
               .onConflictDoNothing()
               .returning({ id: proactiveEventsTable.id });
             if (inserted.length > 0) {
@@ -388,7 +403,10 @@ export async function ensureProactiveSetup(userId: string) {
 
 /** Fast <15ms Postgres FTS recall injected into <live_state> (preserves static prefix cache). */
 export async function buildFlashback(userId: string, userText: string): Promise<string> {
-  const clean = userText.replace(/[^\w\s-]/g, " ").trim().slice(0, 160);
+  const clean = userText
+    .replace(/[^\w\s-]/g, " ")
+    .trim()
+    .slice(0, 160);
   if (clean.length < 4) return "";
   try {
     const res = await db.execute(sql`
@@ -402,7 +420,10 @@ export async function buildFlashback(userId: string, userText: string): Promise<
     `);
     const rows = (res.rows ?? []) as Array<{ path: string; snippet: string }>;
     if (!rows.length) return "";
-    return rows.map((r) => `[${r.path}] ${String(r.snippet).replace(/\s+/g, " ").trim()}`).join("\n").slice(0, 700);
+    return rows
+      .map((r) => `[${r.path}] ${String(r.snippet).replace(/\s+/g, " ").trim()}`)
+      .join("\n")
+      .slice(0, 700);
   } catch {
     return "";
   }
@@ -583,7 +604,12 @@ export async function runNightlyConsolidation(userId: string, tz: string) {
     .join("\n")
     .slice(0, 6000);
 
-  let report = { summary: "Quiet day.", highlights: [] as string[], durable_facts: [] as string[], entities: [] as Array<{ type: string; name: string; note: string }> };
+  let report = {
+    summary: "Quiet day.",
+    highlights: [] as string[],
+    durable_facts: [] as string[],
+    entities: [] as Array<{ type: string; name: string; note: string }>,
+  };
   try {
     const r = await jsonCompletion<typeof report>(
       'Consolidate the last 24h into JSON: {"summary": string, "highlights": string[], "durable_facts": string[], "entities": [{"type": "clients"|"contacts"|"projects"|"topics", "name": string, "note": string}]}. Keep facts concise and skip ephemeral chatter.',

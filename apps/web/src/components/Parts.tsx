@@ -405,7 +405,12 @@ function CredentialCard({ p, chatId }: { p: any; chatId: number }) {
         </p>
       )}
       {(p.auth === "basic" || (p.host && !p.baseUrl)) && (
-        <Input placeholder={p.auth === "basic" ? "Username" : "Username (optional)"} value={username} onChange={(e) => setUsername(e.target.value)} className="mb-2" />
+        <Input
+          placeholder={p.auth === "basic" ? "Username" : "Username (optional)"}
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          className="mb-2"
+        />
       )}
       <Input type="password" placeholder={p.auth === "basic" ? "Password" : "Paste it here"} value={secret} onChange={(e) => setSecret(e.target.value)} />
       <div className="mt-3 flex items-center gap-2">

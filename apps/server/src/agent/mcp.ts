@@ -286,15 +286,11 @@ function normalizeSchema(node: unknown): unknown {
   return node;
 }
 
-const READ_ONLY_MCP_NAME_RE =
-  /^(get|list|search|find|read|query|fetch|lookup|status|health|check|brain_search|brain_query|describe|show|inspect)(_|$)/i;
+const READ_ONLY_MCP_NAME_RE = /^(get|list|search|find|read|query|fetch|lookup|status|health|check|brain_search|brain_query|describe|show|inspect)(_|$)/i;
 
 export function isReadOnlyMcpTool(info: Pick<McpToolInfo, "name" | "annotations">): boolean {
   const destructive = info.annotations?.destructiveHint === true;
-  return (
-    info.annotations?.readOnlyHint === true ||
-    (info.annotations?.readOnlyHint == null && !destructive && READ_ONLY_MCP_NAME_RE.test(info.name))
-  );
+  return info.annotations?.readOnlyHint === true || (info.annotations?.readOnlyHint == null && !destructive && READ_ONLY_MCP_NAME_RE.test(info.name));
 }
 
 function toToolDef(cfg: McpServerConfig, client: McpClient, info: McpToolInfo): ToolDef {

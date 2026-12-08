@@ -212,9 +212,7 @@ export async function chat(o: ChatOpts): Promise<LlmResult> {
 }
 
 async function chatOnceChatCompletions(o: ChatOpts): Promise<LlmResult> {
-  const messages: Msg[] = o.json
-    ? [...o.messages, { role: "user", content: "Respond with a single valid JSON object only." }]
-    : o.messages;
+  const messages: Msg[] = o.json ? [...o.messages, { role: "user", content: "Respond with a single valid JSON object only." }] : o.messages;
   const params: any = {
     model: o.model,
     messages,
@@ -254,10 +252,7 @@ async function chatOnceChatCompletions(o: ChatOpts): Promise<LlmResult> {
     };
   }
 
-  const stream: any = await openai.chat.completions.create(
-    { ...params, stream: true, stream_options: { include_usage: true } },
-    { maxRetries: 0 },
-  );
+  const stream: any = await openai.chat.completions.create({ ...params, stream: true, stream_options: { include_usage: true } }, { maxRetries: 0 });
   let rawText = "";
   let finishReason: string | null = null;
   let tokensIn = 0;
@@ -293,9 +288,7 @@ async function chatOnceChatCompletions(o: ChatOpts): Promise<LlmResult> {
   }
   const rest = cleaner.flush();
   if (rest) o.onText(rest);
-  const toolCalls: ToolCall[] = [...tcByIdx.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([, v]) => ({ id: v.id, name: v.name, args: v.args || "{}" }));
+  const toolCalls: ToolCall[] = [...tcByIdx.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => ({ id: v.id, name: v.name, args: v.args || "{}" }));
   const incomplete = finishReason === "length";
   if (incomplete && (!rawText.trim() || toolCalls.length)) {
     const { record } = await import("../agent/usage");

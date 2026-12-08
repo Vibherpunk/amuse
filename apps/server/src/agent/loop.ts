@@ -154,13 +154,7 @@ export const ALL_TOOLS: ToolDef[] = [
 const TOOL_MAP = new Map(ALL_TOOLS.concat([notifyTool]).map((t) => [t.name, t]));
 
 // ---------- prompt ----------
-async function systemPrompt(
-  userId: string,
-  tz: string,
-  trigger: string,
-  chatKind: string,
-  voice = false,
-) {
+async function systemPrompt(userId: string, tz: string, trigger: string, chatKind: string, voice = false) {
   const [agent] = await db.select().from(agentsTable).where(eq(agentsTable.userId, userId));
   const ctxFiles = await buildContext(userId, tz);
   const name = agent?.name || "Amuse";
@@ -255,9 +249,7 @@ async function buildLiveState(
 
 function stripLiveState(messages: Msg[]): Msg[] {
   return messages.map((m) =>
-    m.role === "user" && typeof m.content === "string"
-      ? { ...m, content: m.content.replace(/\n\n<live_state>[\s\S]*?<\/live_state>/g, "") }
-      : m,
+    m.role === "user" && typeof m.content === "string" ? { ...m, content: m.content.replace(/\n\n<live_state>[\s\S]*?<\/live_state>/g, "") } : m,
   );
 }
 
@@ -595,8 +587,7 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
           // roll it back so the corrective pass replaces it instead of appending.
           if (stepText && !calls.length) {
             text = text.slice(0, text.length - (sep + stepText).length);
-            if (!background)
-              publish(userId, { type: "message", chatId, message: { ...assistant, content: text, parts: [...parts], reset: true } });
+            if (!background) publish(userId, { type: "message", chatId, message: { ...assistant, content: text, parts: [...parts], reset: true } });
           }
           reasoning.push({ messageIndex: msgs.length, items: res.reasoning });
           msgs.push({ role: "assistant", content: stepText });

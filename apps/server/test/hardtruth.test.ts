@@ -76,12 +76,7 @@ describe("HardTruth Amuse adapter", () => {
     });
     expect(annotatedOnSecondPass.action).toBe("annotate");
 
-    const passingTestReceipt = buildToolReceipt(
-      1,
-      "terminal_run",
-      { command: "pytest tests/" },
-      JSON.stringify({ exit_code: 0, stdout: "5 passed" }),
-    );
+    const passingTestReceipt = buildToolReceipt(1, "terminal_run", { command: "pytest tests/" }, JSON.stringify({ exit_code: 0, stdout: "5 passed" }));
     const allowed = await verifyReply({
       convId: "c1",
       replyText: "All tests passed!",
@@ -111,24 +106,14 @@ describe("HardTruth Amuse adapter", () => {
   });
 
   it("compiles canonical ledger premise and clears resolved failures", () => {
-    const passReceipt = buildToolReceipt(
-      1,
-      "terminal_run",
-      { command: "pytest tests/" },
-      JSON.stringify({ exit_code: 0, stdout: "5 passed" }),
-    );
+    const passReceipt = buildToolReceipt(1, "terminal_run", { command: "pytest tests/" }, JSON.stringify({ exit_code: 0, stdout: "5 passed" }));
     const passPremise = buildRunPremise([passReceipt]);
     expect(passPremise).toContain("RECENT EXECUTIONS: COMMAND: 'pytest tests/'. STATUS: SUCCEEDED (exit 0)");
     expect(passPremise).toContain("MODIFIED FILES: No files were modified.");
     expect(passPremise).not.toContain("0 failed");
     expect(passPremise).not.toContain("UNRESOLVED TEST FAILURES");
 
-    const failReceipt = buildToolReceipt(
-      1,
-      "terminal_run",
-      { command: "pytest tests/" },
-      JSON.stringify({ exit_code: 1, stdout: "2 failed, 3 passed" }),
-    );
+    const failReceipt = buildToolReceipt(1, "terminal_run", { command: "pytest tests/" }, JSON.stringify({ exit_code: 1, stdout: "2 failed, 3 passed" }));
     const unresolvedPremise = buildRunPremise([failReceipt]);
     expect(unresolvedPremise).toContain("UNRESOLVED TEST FAILURES (CRITICAL): FAILED: 'pytest tests/' (exit code 1");
 
@@ -155,7 +140,11 @@ describe("HardTruth Amuse adapter", () => {
                 hypothesis: h,
                 status: nextStatus,
                 confidence: nextConf,
-                probabilities: { contradiction: nextStatus === "CONTRADICTION" ? nextConf : 0.02, entailment: nextStatus === "ENTAILED" ? nextConf : 0.02, neutral: 0.03 },
+                probabilities: {
+                  contradiction: nextStatus === "CONTRADICTION" ? nextConf : 0.02,
+                  entailment: nextStatus === "ENTAILED" ? nextConf : 0.02,
+                  neutral: 0.03,
+                },
               })),
               latency_ms: 4.2,
             }),
@@ -197,12 +186,7 @@ describe("HardTruth Amuse adapter", () => {
 
     nextStatus = "ENTAILED";
     nextConf = 0.94;
-    const okReceipt = buildToolReceipt(
-      2,
-      "terminal_run",
-      { command: "node script.mjs" },
-      JSON.stringify({ exit_code: 0, stdout: "ok" }),
-    );
+    const okReceipt = buildToolReceipt(2, "terminal_run", { command: "node script.mjs" }, JSON.stringify({ exit_code: 0, stdout: "ok" }));
     const allowRes = await verifyReply({
       convId: "c-nli-2",
       replyText: "I verified end-to-end and it works.",

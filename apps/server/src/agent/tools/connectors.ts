@@ -144,7 +144,10 @@ export const connectorTools: ToolDef[] = [
           const b = new URL(base);
           const basePath = b.pathname.replace(/\/$/, "");
           scoped = u.origin === b.origin && (basePath === "" || u.pathname === basePath || u.pathname.startsWith(basePath + "/"));
-          const bh = b.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+          const bh = b.hostname
+            .toLowerCase()
+            .replace(/^\[|\]$/g, "")
+            .replace(/\.$/, "");
           relaxed = scoped && (bh.endsWith(".ts.net") || !isPublicHost(bh));
         } catch {
           scoped = false;

@@ -102,8 +102,7 @@ function CustomConnectorForm({
   const { data: vaultData } = useQuery({ queryKey: ["vault"], queryFn: () => api("/vault") });
   const logins: any[] = vaultData?.logins ?? [];
   const derived = authStyleOf(initial);
-  const initialUsesVault =
-    initial?.config?.credentialSource === "vault" || (!initial && logins.length > 0);
+  const initialUsesVault = initial?.config?.credentialSource === "vault" || (!initial && logins.length > 0);
   const [name, setName] = useState(initial?.displayName ?? "");
   const [baseUrl, setBaseUrl] = useState(initial?.config?.baseUrl ?? "");
   const [auth, setAuth] = useState(derived.auth);
@@ -121,12 +120,7 @@ function CustomConnectorForm({
   return (
     <div className="ml-9 mt-3 space-y-2">
       <Input placeholder="Name, e.g. Windmill" aria-label="Connector name" value={name} onChange={(e) => setName(e.target.value)} />
-      <Input
-        placeholder="Base URL, e.g. http://your-server.local:8000"
-        aria-label="Base URL"
-        value={baseUrl}
-        onChange={(e) => setBaseUrl(e.target.value)}
-      />
+      <Input placeholder="Base URL, e.g. http://your-server.local:8000" aria-label="Base URL" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
       <select value={auth} onChange={(e) => setAuth(e.target.value)} className={selectCls} aria-label="Authentication">
         <option value="none">No authentication</option>
         <option value="bearer">Bearer token</option>
@@ -134,12 +128,7 @@ function CustomConnectorForm({
         <option value="custom">Custom header</option>
       </select>
       {auth === "custom" && (
-        <Input
-          placeholder="Header template, e.g. X-Api-Key: {token}"
-          aria-label="Header template"
-          value={header}
-          onChange={(e) => setHeader(e.target.value)}
-        />
+        <Input placeholder="Header template, e.g. X-Api-Key: {token}" aria-label="Header template" value={header} onChange={(e) => setHeader(e.target.value)} />
       )}
       {auth !== "none" && (
         <div className="space-y-2 pt-1">
@@ -153,12 +142,7 @@ function CustomConnectorForm({
           />
           {credMode === "vault" ? (
             logins.length > 0 ? (
-              <select
-                value={effectiveVaultId}
-                onChange={(e) => setCredentialId(e.target.value)}
-                className={selectCls}
-                aria-label="Vault login"
-              >
+              <select value={effectiveVaultId} onChange={(e) => setCredentialId(e.target.value)} className={selectCls} aria-label="Vault login">
                 <option value="">Select a Vault login…</option>
                 {logins.map((l: any) => (
                   <option key={l.id} value={String(l.id)}>
@@ -204,8 +188,8 @@ function CustomConnectorForm({
         <option value="readwrite">Read and take actions (with approval)</option>
       </select>
       <p className="text-xs text-[var(--muted)]">
-        Credentials live in the Vault and are injected only inside this connector's own base URL — your agent never sees them. HTTP addresses are
-        allowed for your own network and tailnet; public services must use HTTPS.
+        Credentials live in the Vault and are injected only inside this connector's own base URL — your agent never sees them. HTTP addresses are allowed for
+        your own network and tailnet; public services must use HTTPS.
       </p>
       {err && <div className="text-xs text-[#B4373C]">{err}</div>}
       <div className="flex gap-2">
@@ -372,11 +356,7 @@ function ConnectorsSettings() {
                     : c.config?.header
                       ? `Auth: ${String(c.config.header).split(":")[0]} header`
                       : "No authentication"}
-                  {c.credentialId
-                    ? c.config?.credentialSource === "vault" && c.credentialLabel
-                      ? ` · Vault: ${c.credentialLabel}`
-                      : " · Key saved"
-                    : ""}
+                  {c.credentialId ? (c.config?.credentialSource === "vault" && c.credentialLabel ? ` · Vault: ${c.credentialLabel}` : " · Key saved") : ""}
                 </div>
               </div>
               <Button size="sm" variant="soft" onClick={() => setEditing(editing === c.provider ? null : c.provider)}>
@@ -435,8 +415,8 @@ function ConnectorsSettings() {
           />
         )}
         <p className="mt-3 text-xs text-[var(--muted)]">
-          For any service with an API that isn't listed above — including services on your own network or tailnet, like Windmill. You can also
-          ask your agent to set one up for you.
+          For any service with an API that isn't listed above — including services on your own network or tailnet, like Windmill. You can also ask your agent to
+          set one up for you.
         </p>
       </div>
     </Section>
@@ -565,9 +545,7 @@ function VaultLoginForm({
         value={password}
         onChange={(e) => setPassword(e.target.value)}
       />
-      <p className="text-xs text-[var(--muted)]">
-        Encrypted at rest and write-only: passwords are never shown back here and are never visible to your agent.
-      </p>
+      <p className="text-xs text-[var(--muted)]">Encrypted at rest and write-only: passwords are never shown back here and are never visible to your agent.</p>
       {err && <div className="text-xs text-[#B4373C]">{err}</div>}
       <div className="flex gap-2">
         <Button
@@ -726,8 +704,8 @@ function McpServerForm({
           <option value="custom">Vault login (Custom header)</option>
         </select>
       </div>
-      {authType !== "none" && (
-        logins.length > 0 ? (
+      {authType !== "none" &&
+        (logins.length > 0 ? (
           <select value={effectiveCredId} onChange={(e) => setCredentialId(e.target.value)} className={selectCls} aria-label="MCP Vault login">
             <option value="">Select a Vault login…</option>
             {logins.map((l: any) => (
@@ -745,8 +723,7 @@ function McpServerForm({
             </Link>{" "}
             first.
           </div>
-        )
-      )}
+        ))}
       {authType === "custom" && (
         <Input
           placeholder="Header template, e.g. X-Api-Key: {token}"
@@ -821,11 +798,7 @@ function LiveStateBadge({ live }: { live: any }) {
       </span>
     );
   }
-  return (
-    <span className="rounded-full bg-[#B4373C]/15 px-2 py-0.5 text-[11px] font-medium text-[#B4373C]">
-      Failed{live.error ? ` · ${live.error}` : ""}
-    </span>
-  );
+  return <span className="rounded-full bg-[#B4373C]/15 px-2 py-0.5 text-[11px] font-medium text-[#B4373C]">Failed{live.error ? ` · ${live.error}` : ""}</span>;
 }
 
 function McpServersSettings() {
@@ -892,9 +865,7 @@ function McpServersSettings() {
         </div>
       )}
 
-      {servers.length === 0 && !adding && !data?.usingBootstrap && (
-        <div className="text-sm text-[var(--muted)]">No MCP servers configured.</div>
-      )}
+      {servers.length === 0 && !adding && !data?.usingBootstrap && <div className="text-sm text-[var(--muted)]">No MCP servers configured.</div>}
 
       {servers.map((s: any) => (
         <div key={s.id} className="border-b border-[var(--line)] py-3 last:border-0">
