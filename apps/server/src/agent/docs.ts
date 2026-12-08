@@ -16,7 +16,9 @@ export function slugifyDoc(title: string): string {
 }
 
 export function markdownToBlocks(md: string): DocBlock[] {
-  const lines = String(md ?? "").replace(/\r\n/g, "\n").split("\n");
+  const lines = String(md ?? "")
+    .replace(/\r\n/g, "\n")
+    .split("\n");
   const blocks: DocBlock[] = [];
   let inCode = false;
   let codeLines: string[] = [];
@@ -148,13 +150,15 @@ export function blocksToMarkdown(title: string, blocks: DocBlock[]): string {
         break;
     }
   }
-  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+  return (
+    out
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim() + "\n"
+  );
 }
 
-export async function syncDocToWorkspace(
-  userId: string,
-  doc: { id: number; title: string; slug: string; blocks: DocBlock[] },
-): Promise<void> {
+export async function syncDocToWorkspace(userId: string, doc: { id: number; title: string; slug: string; blocks: DocBlock[] }): Promise<void> {
   await deleteDocWorkspaceFile(userId, doc.id);
   const path = `docs/${doc.id}-${doc.slug}.md`;
   const md = blocksToMarkdown(doc.title, doc.blocks);
@@ -162,7 +166,5 @@ export async function syncDocToWorkspace(
 }
 
 export async function deleteDocWorkspaceFile(userId: string, docId: number): Promise<void> {
-  await db
-    .delete(workspaceFilesTable)
-    .where(and(eq(workspaceFilesTable.userId, userId), like(workspaceFilesTable.path, `docs/${docId}-%`)));
+  await db.delete(workspaceFilesTable).where(and(eq(workspaceFilesTable.userId, userId), like(workspaceFilesTable.path, `docs/${docId}-%`)));
 }

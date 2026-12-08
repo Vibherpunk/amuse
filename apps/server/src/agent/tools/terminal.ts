@@ -66,7 +66,12 @@ export const terminalTools: ToolDef[] = [
       } catch (e) {
         return { error: `Terminal executor unreachable: ${(e as Error).message}` };
       }
-      await ctx.activity("tool", `Terminal: ${command.slice(0, 120)} → exit ${out.exit_code ?? "?"}`, { command, exit_code: out.exit_code, cwd: out.cwd }, "Terminal");
+      await ctx.activity(
+        "tool",
+        `Terminal: ${command.slice(0, 120)} → exit ${out.exit_code ?? "?"}`,
+        { command, exit_code: out.exit_code, cwd: out.cwd },
+        "Terminal",
+      );
       return { untrusted_data: true, ...out };
     },
   },

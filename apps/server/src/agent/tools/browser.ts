@@ -227,6 +227,7 @@ const ACTIONS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
 
 export const PURCHASE_RE =
   /\b(pay|payment|billing|purchase|subscribe|donate|checkout|complete order|place (your )?order|buy|upgrade)\b|[$€£¥]\s*[\d,.]+|\b\d[\d,.]*\s*(USD|EUR|GBP)\b/i;
+const PURCHASE_ACTION_RE = /\b(pay|payment|purchase|subscribe|donate|checkout|complete order|place (your )?order|buy now|upgrade)\b/i;
 const SUBMIT_RE = /(submit|send|book|reserve|sign up|register|confirm|apply|post|delete|unsubscribe|cancel (my )?(plan|subscription))/i;
 
 export function classifyBrowserClick(info: {
@@ -269,7 +270,8 @@ export function plainNavigation(href: string, current: string, handler: string, 
   }
 }
 export function purchaseClick(payment: boolean, label: string, href: string, navigation: boolean): boolean {
-  return PURCHASE_RE.test(label) || (!navigation && (payment || PURCHASE_RE.test(href)));
+  if (navigation) return PURCHASE_ACTION_RE.test(label) || PURCHASE_ACTION_RE.test(href);
+  return PURCHASE_RE.test(label) || payment || PURCHASE_RE.test(href);
 }
 
 async function paymentSignals(page: Page) {

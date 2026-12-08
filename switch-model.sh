@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-AMUSE_DIR="/Users/ai/amuse"
-ENV_FILE="${AMUSE_DIR}/.env"
-MODELS_DIR="/Users/ai/models/omlx"
-OMLX_URL="http://127.0.0.1:8000"
-AMUSE_URL="http://127.0.0.1:3001"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AMUSE_DIR="${AMUSE_DIR:-${SCRIPT_DIR}}"
+ENV_FILE="${AMUSE_ENV_FILE:-${AMUSE_DIR}/.env}"
+MODELS_DIR="${AMUSE_MODELS_DIR:-${HOME}/models/omlx}"
+OMLX_URL="${OMLX_URL:-http://127.0.0.1:8000}"
+if [[ -z "${AMUSE_URL:-}" ]]; then
+  env_port=""
+  if [[ -f "${ENV_FILE}" ]]; then
+    env_port="$(grep -E '^AMUSE_HOST_PORT=' "${ENV_FILE}" | tail -n 1 | cut -d= -f2- | tr -d '[:space:]' || true)"
+  fi
+  AMUSE_URL="http://127.0.0.1:${AMUSE_HOST_PORT:-${env_port:-3000}}"
+fi
 
 usage() {
   cat <<'EOF'

@@ -489,6 +489,7 @@ router.get("/settings", async (req, res) => {
 router.patch("/settings", async (req, res) => {
   const patch: Record<string, unknown> = {};
   for (const k of ["connectorDefault", "webDefault", "notifications", "voice", "timezone"]) if (Object.hasOwn(req.body ?? {}, k)) patch[k] = req.body[k];
+  if (["standard", "relaxed", "autonomous"].includes(req.body?.approvalAutonomy)) patch.approvalAutonomy = req.body.approvalAutonomy;
   if (Object.keys(patch).length)
     await db
       .update(settingsTable)
@@ -597,13 +598,34 @@ router.post("/messages/:id/react", async (req, res) => {
 router.get("/proactive/status", async (req, res) => {
   const userId = uid(req);
   const schedules = await db
-    .select({ id: scheduledTasksTable.id, kind: scheduledTasksTable.kind, title: scheduledTasksTable.title, enabled: scheduledTasksTable.enabled, intervalMinutes: scheduledTasksTable.intervalMinutes, nextRunAt: scheduledTasksTable.nextRunAt, lastResult: scheduledTasksTable.lastResult })
+    .select({
+      id: scheduledTasksTable.id,
+      kind: scheduledTasksTable.kind,
+      title: scheduledTasksTable.title,
+      enabled: scheduledTasksTable.enabled,
+      intervalMinutes: scheduledTasksTable.intervalMinutes,
+      nextRunAt: scheduledTasksTable.nextRunAt,
+      lastResult: scheduledTasksTable.lastResult,
+    })
     .from(scheduledTasksTable)
     .where(eq(scheduledTasksTable.userId, userId));
-  const trackingItems = await db.select().from(trackingItemsTable).where(and(eq(trackingItemsTable.userId, userId), eq(trackingItemsTable.status, "open")));
-  const deliveries = await db.select().from(proactiveDeliveriesTable).where(eq(proactiveDeliveriesTable.userId, userId)).orderBy(desc(proactiveDeliveriesTable.id)).limit(10);
+  const trackingItems = await db
+    .select()
+    .from(trackingItemsTable)
+    .where(and(eq(trackingItemsTable.userId, userId), eq(trackingItemsTable.status, "open")));
+  const deliveries = await db
+    .select()
+    .from(proactiveDeliveriesTable)
+    .where(eq(proactiveDeliveriesTable.userId, userId))
+    .orderBy(desc(proactiveDeliveriesTable.id))
+    .limit(10);
   const clues = await db.select().from(proactiveCluesTable).where(eq(proactiveCluesTable.userId, userId));
-  const [ruleVersion] = await db.select().from(proactiveRuleVersionsTable).where(eq(proactiveRuleVersionsTable.userId, userId)).orderBy(desc(proactiveRuleVersionsTable.version)).limit(1);
+  const [ruleVersion] = await db
+    .select()
+    .from(proactiveRuleVersionsTable)
+    .where(eq(proactiveRuleVersionsTable.userId, userId))
+    .orderBy(desc(proactiveRuleVersionsTable.version))
+    .limit(1);
   const playbooks = (await listFiles(userId, "skills/proactive/")).map((f) => f.path);
   res.json({
     schedules: schedules.filter((s) => ["heartbeat", "proactive_poll", "proactive_dream", "prep"].includes(s.kind)),
@@ -630,7 +652,10 @@ router.get("/tracking-items", async (req, res) => {
 router.post("/tracking-items/:id/done", async (req, res) => {
   const userId = uid(req);
   const id = idParam(req);
-  const [existing] = await db.select().from(trackingItemsTable).where(and(eq(trackingItemsTable.id, id), eq(trackingItemsTable.userId, userId)));
+  const [existing] = await db
+    .select()
+    .from(trackingItemsTable)
+    .where(and(eq(trackingItemsTable.id, id), eq(trackingItemsTable.userId, userId)));
   if (!existing) {
     res.status(404).json({ error: "No such tracking item" });
     return;
@@ -640,7 +665,10 @@ router.post("/tracking-items/:id/done", async (req, res) => {
     .set({ status: "done", revision: existing.revision + 1, updatedAt: new Date() })
     .where(eq(trackingItemsTable.id, id))
     .returning();
-  await db.update(scheduledTasksTable).set({ enabled: false, lastResult: "Tracking item done" }).where(and(eq(scheduledTasksTable.userId, userId), eq(scheduledTasksTable.trackingItemId, id)));
+  await db
+    .update(scheduledTasksTable)
+    .set({ enabled: false, lastResult: "Tracking item done" })
+    .where(and(eq(scheduledTasksTable.userId, userId), eq(scheduledTasksTable.trackingItemId, id)));
   res.json({ ok: true, item });
 });
 

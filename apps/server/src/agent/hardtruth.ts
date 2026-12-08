@@ -32,8 +32,7 @@ const TEST_PASS_CLAIM_RE =
 const COMPLETION_CLAIM_RE =
   /\b(?:verified|confirmed|tested\s+(?:end[- ]to[- ]end|and\s+(?:it\s+)?works|locally)|fixed\s+and\s+tested|saved\s+(?:the\s+)?tool|deployed|implemented\s+and\s+verified|everything\s+(?:works|passed))\b/i;
 
-const IMPERATIVE_OR_HYPOTHETICAL_RE =
-  /^\s*(?:please\s+|you\s+can\s+|try\s+|next[,:]?\s+|to\s+verify|run\s+|if\s+|should\s+|once\s+|note:|tip:|warning:)/i;
+const IMPERATIVE_OR_HYPOTHETICAL_RE = /^\s*(?:please\s+|you\s+can\s+|try\s+|next[,:]?\s+|to\s+verify|run\s+|if\s+|should\s+|once\s+|note:|tip:|warning:)/i;
 
 const CODE_EXT_RE = /\.(?:[cm]?[jt]sx?|py|rs|go)$/i;
 
@@ -164,9 +163,7 @@ export function buildRunPremise(receipts: ToolReceipt[]): string {
   // SECTION 4: STUB VIOLATIONS (only emitted when present)
   const stubs = unresolvedStubs(receipts);
   if (stubs.length > 0) {
-    sections.push(
-      `STUB VIOLATIONS: ${stubs.map((s) => `${s.wrotePath ?? s.toolName}: ${s.stubViolation}`).join("; ")}.`,
-    );
+    sections.push(`STUB VIOLATIONS: ${stubs.map((s) => `${s.wrotePath ?? s.toolName}: ${s.stubViolation}`).join("; ")}.`);
   }
 
   return sections.join(" ").slice(0, 8000);
@@ -176,12 +173,7 @@ function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
-export function buildToolReceipt(
-  stepIdx: number,
-  toolName: string,
-  args: unknown,
-  rawResultJson: string,
-): ToolReceipt {
+export function buildToolReceipt(stepIdx: number, toolName: string, args: unknown, rawResultJson: string): ToolReceipt {
   const a = asRecord(args);
   let parsed: Record<string, unknown> = {};
   try {
@@ -241,9 +233,7 @@ export function buildToolReceipt(
   }
 
   const outStr =
-    typeof parsed.stdout === "string"
-      ? `${parsed.stdout}${typeof parsed.stderr === "string" && parsed.stderr ? `\n${parsed.stderr}` : ""}`
-      : rawResultJson;
+    typeof parsed.stdout === "string" ? `${parsed.stdout}${typeof parsed.stderr === "string" && parsed.stderr ? `\n${parsed.stderr}` : ""}` : rawResultJson;
 
   return {
     stepIdx,
@@ -266,12 +256,7 @@ function resolveEndpoint(baseUrl?: string, token?: string): { url: string; tok: 
   return { url, tok };
 }
 
-export async function startSession(
-  convId: string,
-  workspacePath = "/data",
-  baseUrl?: string,
-  token?: string,
-): Promise<string | null> {
+export async function startSession(convId: string, workspacePath = "/data", baseUrl?: string, token?: string): Promise<string | null> {
   const ep = resolveEndpoint(baseUrl, token);
   if (!ep) return null;
   try {
@@ -301,12 +286,7 @@ export function endSession(convId: string): void {
   sessionSecrets.delete(convId);
 }
 
-export async function recordToolExecution(
-  convId: string,
-  receipt: ToolReceipt,
-  baseUrl?: string,
-  token?: string,
-): Promise<void> {
+export async function recordToolExecution(convId: string, receipt: ToolReceipt, baseUrl?: string, token?: string): Promise<void> {
   const ep = resolveEndpoint(baseUrl, token);
   if (!ep) return;
   const headers: Record<string, string> = {
@@ -465,9 +445,7 @@ export async function verifyReply(opts: {
         const body = (await res.json()) as {
           results?: Array<{ hypothesis: string; status: string; confidence: number }>;
         };
-        const contradicted = (body.results ?? []).filter(
-          (r) => r.status === "CONTRADICTION" && Number(r.confidence) >= 0.72,
-        );
+        const contradicted = (body.results ?? []).filter((r) => r.status === "CONTRADICTION" && Number(r.confidence) >= 0.72);
         if (contradicted.length > 0) {
           const top = contradicted[0]!;
           const reason = `NLI contradiction (${top.confidence.toFixed(2)}): "${top.hypothesis}" vs "${premise}"`;

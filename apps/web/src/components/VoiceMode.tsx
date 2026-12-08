@@ -360,7 +360,12 @@ export function VoiceMode({
         const chunk = String(e.text ?? "");
         streamRaw.current += chunk;
         streamBuf.current += chunk;
-        setReply(streamRaw.current.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "").trim().slice(0, 1200));
+        setReply(
+          streamRaw.current
+            .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
+            .trim()
+            .slice(0, 1200),
+        );
         const opens = (streamRaw.current.match(/<think>/gi) ?? []).length;
         const closes = (streamRaw.current.match(/<\/think>/gi) ?? []).length;
         if (opens > closes) return;

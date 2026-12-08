@@ -186,6 +186,8 @@ export interface ChatOpts {
   onText?: (delta: string) => void;
   signal?: { stopped: boolean };
   reasoning?: ReasoningTurn[];
+  /** Per-call reasoning effort override; defaults to the configured REASONING_EFFORT. */
+  effort?: string;
 }
 
 export async function chat(o: ChatOpts): Promise<LlmResult> {
@@ -210,9 +212,7 @@ export async function chat(o: ChatOpts): Promise<LlmResult> {
 }
 
 async function chatOnceChatCompletions(o: ChatOpts): Promise<LlmResult> {
-  const messages: Msg[] = o.json
-    ? [...o.messages, { role: "user", content: "Respond with a single valid JSON object only." }]
-    : o.messages;
+  const messages: Msg[] = o.json ? [...o.messages, { role: "user", content: "Respond with a single valid JSON object only." }] : o.messages;
   const params: any = {
     model: o.model,
     messages,
@@ -221,7 +221,7 @@ async function chatOnceChatCompletions(o: ChatOpts): Promise<LlmResult> {
     ...(o.maxTokens ? { max_tokens: o.maxTokens } : {}),
     frequency_penalty: o.frequencyPenalty ?? 0.3,
     presence_penalty: o.presencePenalty ?? 0.2,
-    reasoning_effort: REASONING_EFFORT,
+    reasoning_effort: o.effort ?? REASONING_EFFORT,
     ...(o.json ? { response_format: { type: "json_object" } } : {}),
   };
   if (!o.onText) {
@@ -252,10 +252,7 @@ async function chatOnceChatCompletions(o: ChatOpts): Promise<LlmResult> {
     };
   }
 
-  const stream: any = await openai.chat.completions.create(
-    { ...params, stream: true, stream_options: { include_usage: true } },
-    { maxRetries: 0 },
-  );
+  const stream: any = await openai.chat.completions.create({ ...params, stream: true, stream_options: { include_usage: true } }, { maxRetries: 0 });
   let rawText = "";
   let finishReason: string | null = null;
   let tokensIn = 0;
@@ -291,9 +288,7 @@ async function chatOnceChatCompletions(o: ChatOpts): Promise<LlmResult> {
   }
   const rest = cleaner.flush();
   if (rest) o.onText(rest);
-  const toolCalls: ToolCall[] = [...tcByIdx.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([, v]) => ({ id: v.id, name: v.name, args: v.args || "{}" }));
+  const toolCalls: ToolCall[] = [...tcByIdx.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => ({ id: v.id, name: v.name, args: v.args || "{}" }));
   const incomplete = finishReason === "length";
   if (incomplete && (!rawText.trim() || toolCalls.length)) {
     const { record } = await import("../agent/usage");
@@ -319,7 +314,7 @@ async function chatOnce(o: ChatOpts): Promise<LlmResult> {
     input,
     include: ["reasoning.encrypted_content"],
     tools: toTools(o.tools),
-    reasoning: { effort: REASONING_EFFORT },
+    reasoning: { effort: o.effort ?? REASONING_EFFORT },
     store: false,
     ...(o.maxTokens ? { max_output_tokens: o.maxTokens } : {}),
     frequency_penalty: o.frequencyPenalty ?? 0.3,

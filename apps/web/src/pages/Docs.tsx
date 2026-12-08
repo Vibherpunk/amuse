@@ -1,19 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  Copy,
-  Download,
-  FileText,
-  PanelRight,
-  Plus,
-  Search,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, Download, FileText, PanelRight, Plus, Search, Sparkles, Trash2 } from "lucide-react";
 import { api, del, post, put, timeAgo } from "../lib/api";
 import type { CollaborativeDoc, DocBlock, DocBlockType, DocSummary } from "../lib/types";
 import { usePanel } from "../components/AgentPanel";
@@ -299,12 +287,7 @@ export function DocsPage({ activeId }: { activeId?: number }) {
         <div className="p-2.5">
           <div className="relative">
             <Search size={13} className="pointer-events-none absolute left-2.5 top-2.5 text-[var(--muted)]" />
-            <Input
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter docs…"
-              className="pl-7 text-xs"
-            />
+            <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter docs…" className="pl-7 text-xs" />
           </div>
         </div>
         <div className="flex-1 space-y-1 overflow-y-auto px-2 pb-4">
@@ -341,9 +324,7 @@ export function DocsPage({ activeId }: { activeId?: number }) {
               </div>
             );
           })}
-          {filtered.length === 0 && (
-            <div className="px-2 py-6 text-center text-xs text-[var(--muted)]">No matching docs</div>
-          )}
+          {filtered.length === 0 && <div className="px-2 py-6 text-center text-xs text-[var(--muted)]">No matching docs</div>}
         </div>
       </aside>
 
@@ -444,13 +425,7 @@ export function DocsPage({ activeId }: { activeId?: number }) {
                             </button>
                             <select
                               value={b.type}
-                              onChange={(e) =>
-                                updateBlocks((prev) =>
-                                  prev.map((x) =>
-                                    x.id === b.id ? { ...x, type: e.target.value as DocBlockType } : x,
-                                  ),
-                                )
-                              }
+                              onChange={(e) => updateBlocks((prev) => prev.map((x) => (x.id === b.id ? { ...x, type: e.target.value as DocBlockType } : x)))}
                               aria-label="Block type"
                               className="rounded bg-transparent px-1 py-0.5 text-[11px] text-[var(--muted)] outline-none hover:bg-[var(--hover)]"
                             >
@@ -494,11 +469,7 @@ export function DocsPage({ activeId }: { activeId?: number }) {
                                   <input
                                     type="checkbox"
                                     checked={Boolean(b.checked)}
-                                    onChange={(e) =>
-                                      updateBlocks((prev) =>
-                                        prev.map((x) => (x.id === b.id ? { ...x, checked: e.target.checked } : x)),
-                                      )
-                                    }
+                                    onChange={(e) => updateBlocks((prev) => prev.map((x) => (x.id === b.id ? { ...x, checked: e.target.checked } : x)))}
                                     className="mt-1.5 h-4 w-4 accent-[var(--ink)]"
                                   />
                                 )}
@@ -575,11 +546,7 @@ export function DocsPage({ activeId }: { activeId?: number }) {
                                 key={t.type}
                                 onClick={() => {
                                   updateBlocks((prev) =>
-                                    prev.map((x) =>
-                                      x.id === b.id
-                                        ? { ...x, type: t.type, text: x.text === "/" ? "" : x.text.replace(/^\//, "") }
-                                        : x,
-                                    ),
+                                    prev.map((x) => (x.id === b.id ? { ...x, type: t.type, text: x.text === "/" ? "" : x.text.replace(/^\//, "") } : x)),
                                   );
                                   setSlashBlockId(null);
                                   focusBlock(b.id);
@@ -596,11 +563,7 @@ export function DocsPage({ activeId }: { activeId?: number }) {
                         {/* Inline Ask Amuse Box */}
                         {askBlockId === b.id && (
                           <div className="ml-16 mt-2 rounded-xl border border-[var(--line)] bg-[var(--card)] p-2.5">
-                            {askSelection && (
-                              <div className="mb-1.5 truncate text-[11px] text-[var(--muted)]">
-                                Selection: “{askSelection}”
-                              </div>
-                            )}
+                            {askSelection && <div className="mb-1.5 truncate text-[11px] text-[var(--muted)]">Selection: “{askSelection}”</div>}
                             <div className="flex gap-2">
                               <Input
                                 value={askPrompt}
@@ -632,9 +595,7 @@ export function DocsPage({ activeId }: { activeId?: number }) {
                             </div>
                             {comments.map((c) => (
                               <div key={c.id} className={cx("text-xs", c.resolved && "opacity-50")}>
-                                <span className="font-semibold text-[var(--ink)]">
-                                  {c.author === "agent" ? "Amuse" : "You"}:
-                                </span>{" "}
+                                <span className="font-semibold text-[var(--ink)]">{c.author === "agent" ? "Amuse" : "You"}:</span>{" "}
                                 <span className="text-[var(--muted)]">{c.text}</span>
                               </div>
                             ))}

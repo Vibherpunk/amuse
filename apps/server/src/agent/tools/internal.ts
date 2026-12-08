@@ -1,5 +1,18 @@
 import { and, desc, eq, sql } from "drizzle-orm";
-import { agentsTable, artifactsTable, db, documentsTable, goalsTable, ideasTable, scheduledTasksTable, spacesTable, trackingItemsTable, type DocBlock, type DocComment, type PlanStep } from "@amuse/db";
+import {
+  agentsTable,
+  artifactsTable,
+  db,
+  documentsTable,
+  goalsTable,
+  ideasTable,
+  scheduledTasksTable,
+  spacesTable,
+  trackingItemsTable,
+  type DocBlock,
+  type DocComment,
+  type PlanStep,
+} from "@amuse/db";
 import { publish } from "../bus";
 import { makeBlockId, markdownToBlocks, slugifyDoc, syncDocToWorkspace } from "../docs";
 import { check, hasUntrustedRead } from "../sentinel";
@@ -615,11 +628,20 @@ export const trackingTools: ToolDef[] = [
       const rows = await db
         .select()
         .from(trackingItemsTable)
-        .where(a.include_closed ? eq(trackingItemsTable.userId, ctx.userId) : and(eq(trackingItemsTable.userId, ctx.userId), eq(trackingItemsTable.status, "open")))
+        .where(
+          a.include_closed ? eq(trackingItemsTable.userId, ctx.userId) : and(eq(trackingItemsTable.userId, ctx.userId), eq(trackingItemsTable.status, "open")),
+        )
         .orderBy(desc(trackingItemsTable.id))
         .limit(50);
       const tasks = await db
-        .select({ id: scheduledTasksTable.id, trackingItemId: scheduledTasksTable.trackingItemId, kind: scheduledTasksTable.kind, title: scheduledTasksTable.title, nextRunAt: scheduledTasksTable.nextRunAt, enabled: scheduledTasksTable.enabled })
+        .select({
+          id: scheduledTasksTable.id,
+          trackingItemId: scheduledTasksTable.trackingItemId,
+          kind: scheduledTasksTable.kind,
+          title: scheduledTasksTable.title,
+          nextRunAt: scheduledTasksTable.nextRunAt,
+          enabled: scheduledTasksTable.enabled,
+        })
         .from(scheduledTasksTable)
         .where(eq(scheduledTasksTable.userId, ctx.userId));
       return {
@@ -634,7 +656,8 @@ export const trackingTools: ToolDef[] = [
     name: "tracking_upsert",
     skill: "Tracking",
     status: "Updating tracked item",
-    description: "Create or update a tracking item (todo, question, meeting). Updates existing item when item_id or idempotency_key matches; auto-schedules a prep check for meetings >2h ahead.",
+    description:
+      "Create or update a tracking item (todo, question, meeting). Updates existing item when item_id or idempotency_key matches; auto-schedules a prep check for meetings >2h ahead.",
     parameters: obj(
       {
         item_id: num("Existing tracking item id to update"),
@@ -656,7 +679,10 @@ export const trackingTools: ToolDef[] = [
 
       let existing = null as typeof trackingItemsTable.$inferSelect | null;
       if (a.item_id) {
-        const [r] = await db.select().from(trackingItemsTable).where(and(eq(trackingItemsTable.id, Number(a.item_id)), eq(trackingItemsTable.userId, ctx.userId)));
+        const [r] = await db
+          .select()
+          .from(trackingItemsTable)
+          .where(and(eq(trackingItemsTable.id, Number(a.item_id)), eq(trackingItemsTable.userId, ctx.userId)));
         existing = r ?? null;
       } else if (a.idempotency_key) {
         const [r] = await db
@@ -771,12 +797,7 @@ export const docTools: ToolDef[] = [
     description: "List collaborative Notion-style documents.",
     parameters: obj({}),
     async run(_a, ctx) {
-      const rows = await db
-        .select()
-        .from(documentsTable)
-        .where(eq(documentsTable.userId, ctx.userId))
-        .orderBy(desc(documentsTable.updatedAt))
-        .limit(50);
+      const rows = await db.select().from(documentsTable).where(eq(documentsTable.userId, ctx.userId)).orderBy(desc(documentsTable.updatedAt)).limit(50);
       return {
         docs: rows.map((d) => ({
           id: d.id,
@@ -807,7 +828,8 @@ export const docTools: ToolDef[] = [
     name: "doc_create",
     skill: "Docs",
     status: "Creating doc",
-    description: "Create a collaborative Notion-style document from markdown or blocks.",
+    description:
+      "Create a collaborative Notion-style document from markdown or blocks (updates in place if a titled document with the same name already exists).",
     parameters: obj(
       {
         title: str("Document title"),
@@ -819,13 +841,32 @@ export const docTools: ToolDef[] = [
     ),
     async run(a, ctx) {
       const title = String(a.title).trim().slice(0, 160) || "Untitled";
-      const emoji = String(a.emoji ?? "📝").trim().slice(0, 16) || "📝";
+      const emoji =
+        String(a.emoji ?? "📝")
+          .trim()
+          .slice(0, 16) || "📝";
       const blocks = parseBlocksInput(a.markdown, a.blocks);
       const slug = slugifyDoc(title);
-      const [doc] = await db
-        .insert(documentsTable)
-        .values({ userId: ctx.userId, title, emoji, slug, blocks })
-        .returning();
+      if (slug !== "untitled") {
+        const [existing] = await db
+          .select()
+          .from(documentsTable)
+          .where(and(eq(documentsTable.userId, ctx.userId), eq(documentsTable.slug, slug)))
+          .orderBy(desc(documentsTable.updatedAt))
+          .limit(1);
+        if (existing) {
+          const [updated] = await db
+            .update(documentsTable)
+            .set({ title, emoji, blocks, updatedAt: new Date() })
+            .where(and(eq(documentsTable.id, existing.id), eq(documentsTable.userId, ctx.userId)))
+            .returning();
+          await syncDocToWorkspace(ctx.userId, updated!);
+          publish(ctx.userId, { type: "refresh", what: "docs" });
+          await ctx.activity("skill", `Updated doc: ${title}`, { docId: updated!.id }, "Docs");
+          return { doc_id: updated!.id, title: updated!.title, url: `/docs/${updated!.id}`, block_count: blocks.length, updated: true };
+        }
+      }
+      const [doc] = await db.insert(documentsTable).values({ userId: ctx.userId, title, emoji, slug, blocks }).returning();
       await syncDocToWorkspace(ctx.userId, doc!);
       publish(ctx.userId, { type: "refresh", what: "docs" });
       await ctx.activity("skill", `Created doc: ${title}`, { docId: doc!.id }, "Docs");

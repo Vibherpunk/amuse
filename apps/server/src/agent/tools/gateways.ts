@@ -228,13 +228,55 @@ const GOOGLE_ACTIONS: Record<string, GoogleActionSpec> = {
   gmail_draft: { toolkit: "gmail", slug: "GMAIL_CREATE_EMAIL_DRAFT", useCase: "create email draft in gmail", actionClass: "write", forceAsk: false },
   gmail_send: { toolkit: "gmail", slug: "GMAIL_SEND_EMAIL", useCase: "send an email in gmail", actionClass: "send", forceAsk: true },
   gmail_reply: { toolkit: "gmail", slug: "GMAIL_REPLY_TO_THREAD", useCase: "reply to an email thread in gmail", actionClass: "send", forceAsk: true },
-  calendar_list: { toolkit: "googlecalendar", slug: "GOOGLECALENDAR_EVENTS_LIST", useCase: "list google calendar events", actionClass: "read", forceAsk: false },
-  calendar_get: { toolkit: "googlecalendar", slug: "GOOGLECALENDAR_EVENTS_GET", useCase: "get google calendar event details", actionClass: "read", forceAsk: false },
-  calendar_calendars: { toolkit: "googlecalendar", slug: "GOOGLECALENDAR_LIST_CALENDARS", useCase: "list google calendars", actionClass: "read", forceAsk: false },
-  calendar_free_slots: { toolkit: "googlecalendar", slug: "GOOGLECALENDAR_FIND_FREE_SLOTS", useCase: "find free slots in google calendar", actionClass: "read", forceAsk: false },
-  calendar_create: { toolkit: "googlecalendar", slug: "GOOGLECALENDAR_CREATE_EVENT", useCase: "create event in google calendar", actionClass: "write", forceAsk: false },
-  calendar_update: { toolkit: "googlecalendar", slug: "GOOGLECALENDAR_PATCH_EVENT", useCase: "update event in google calendar", actionClass: "write", forceAsk: false },
-  calendar_delete: { toolkit: "googlecalendar", slug: "GOOGLECALENDAR_DELETE_EVENT", useCase: "delete event in google calendar", actionClass: "write", forceAsk: true },
+  calendar_list: {
+    toolkit: "googlecalendar",
+    slug: "GOOGLECALENDAR_EVENTS_LIST",
+    useCase: "list google calendar events",
+    actionClass: "read",
+    forceAsk: false,
+  },
+  calendar_get: {
+    toolkit: "googlecalendar",
+    slug: "GOOGLECALENDAR_EVENTS_GET",
+    useCase: "get google calendar event details",
+    actionClass: "read",
+    forceAsk: false,
+  },
+  calendar_calendars: {
+    toolkit: "googlecalendar",
+    slug: "GOOGLECALENDAR_LIST_CALENDARS",
+    useCase: "list google calendars",
+    actionClass: "read",
+    forceAsk: false,
+  },
+  calendar_free_slots: {
+    toolkit: "googlecalendar",
+    slug: "GOOGLECALENDAR_FIND_FREE_SLOTS",
+    useCase: "find free slots in google calendar",
+    actionClass: "read",
+    forceAsk: false,
+  },
+  calendar_create: {
+    toolkit: "googlecalendar",
+    slug: "GOOGLECALENDAR_CREATE_EVENT",
+    useCase: "create event in google calendar",
+    actionClass: "write",
+    forceAsk: false,
+  },
+  calendar_update: {
+    toolkit: "googlecalendar",
+    slug: "GOOGLECALENDAR_PATCH_EVENT",
+    useCase: "update event in google calendar",
+    actionClass: "write",
+    forceAsk: false,
+  },
+  calendar_delete: {
+    toolkit: "googlecalendar",
+    slug: "GOOGLECALENDAR_DELETE_EVENT",
+    useCase: "delete event in google calendar",
+    actionClass: "write",
+    forceAsk: true,
+  },
 };
 
 interface GoogleAccountInfo {
@@ -267,7 +309,11 @@ function summarizeAccounts(rawAccounts: any[]): GoogleAccountInfo[] {
   }));
 }
 
-export function resolveGoogleAccount(requested: string | undefined, accounts: GoogleAccountInfo[], toolkit: string): { account?: GoogleAccountInfo; error?: string } {
+export function resolveGoogleAccount(
+  requested: string | undefined,
+  accounts: GoogleAccountInfo[],
+  toolkit: string,
+): { account?: GoogleAccountInfo; error?: string } {
   const active = accounts.filter((a) => !a.status || a.status.toUpperCase() === "ACTIVE");
   const pool = active.length ? active : accounts;
   if (!pool.length) return { error: `No connected ${toolkit} accounts found in Composio.` };
@@ -279,12 +325,12 @@ export function resolveGoogleAccount(requested: string | undefined, accounts: Go
       pool.find((a) => a.email && a.email.toLowerCase().split("@")[0] === low) ??
       (low === "personal" ? pool.find((a) => a.email?.toLowerCase().endsWith("@gmail.com")) : undefined) ??
       (low === "harwell"
-        ? pool.find((a) => a.email?.toLowerCase().endsWith("@school.example.com") && a.email.toLowerCase().includes("owner")) ??
-          pool.find((a) => a.email?.toLowerCase().endsWith("@school.example.com"))
+        ? (pool.find((a) => a.email?.toLowerCase().endsWith("@school.example.com") && a.email.toLowerCase().includes("owner")) ??
+          pool.find((a) => a.email?.toLowerCase().endsWith("@school.example.com")))
         : undefined) ??
       (low === "inception"
-        ? pool.find((a) => a.email?.toLowerCase().endsWith("@property.example.com") && a.email.toLowerCase().includes("owner")) ??
-          pool.find((a) => a.email?.toLowerCase().endsWith("@property.example.com"))
+        ? (pool.find((a) => a.email?.toLowerCase().endsWith("@property.example.com") && a.email.toLowerCase().includes("owner")) ??
+          pool.find((a) => a.email?.toLowerCase().endsWith("@property.example.com")))
         : undefined);
     if (!match) {
       return {
@@ -521,23 +567,13 @@ async function getComposioSession(
     const cached = composioSessionCache.get(key);
     if (cached) return cached;
   }
-  const sr = await callRawMcpTool(
-    "composio",
-    "COMPOSIO_SEARCH_TOOLS",
-    { queries: [{ use_case: useCase }], session: { generate_id: true } },
-    userId,
-  );
+  const sr = await callRawMcpTool("composio", "COMPOSIO_SEARCH_TOOLS", { queries: [{ use_case: useCase }], session: { generate_id: true } }, userId);
   const parsed: any = sr.parsed;
   const sessionId = parsed?.data?.session?.id as string | undefined;
   const statuses: any[] = parsed?.data?.toolkit_connection_statuses ?? [];
   let rawAccounts = statuses.find((s) => s.toolkit === toolkit)?.accounts;
   if (!Array.isArray(rawAccounts)) {
-    const mc = await callRawMcpTool(
-      "composio",
-      "COMPOSIO_MANAGE_CONNECTIONS",
-      { toolkits: [{ name: toolkit, action: "list" }] },
-      userId,
-    );
+    const mc = await callRawMcpTool("composio", "COMPOSIO_MANAGE_CONNECTIONS", { toolkits: [{ name: toolkit, action: "list" }] }, userId);
     rawAccounts = (mc.parsed as any)?.data?.results?.[toolkit]?.accounts ?? [];
   }
   const val = { sessionId, accounts: summarizeAccounts(rawAccounts) };
@@ -596,7 +632,7 @@ export const googleGatewayTool: ToolDef = {
       recurrence: {
         type: "array",
         items: { type: "string" },
-        description: "Optional RRULE recurrence list for calendar_create or calendar_update, e.g. [\"RRULE:FREQ=WEEKLY;BYDAY=SA\"]",
+        description: 'Optional RRULE recurrence list for calendar_create or calendar_update, e.g. ["RRULE:FREQ=WEEKLY;BYDAY=SA"]',
       },
       extra_json: str("Optional JSON object string for advanced Gmail or Calendar parameters"),
     },
@@ -620,7 +656,12 @@ export const googleGatewayTool: ToolDef = {
       const res = await callRawMcpTool(
         "composio",
         "COMPOSIO_MANAGE_CONNECTIONS",
-        { toolkits: [{ name: "gmail", action: "list" }, { name: "googlecalendar", action: "list" }] },
+        {
+          toolkits: [
+            { name: "gmail", action: "list" },
+            { name: "googlecalendar", action: "list" },
+          ],
+        },
         ctx.userId,
       );
       if (res.isError || (res.parsed as any)?.successful === false) {
@@ -652,9 +693,7 @@ export const googleGatewayTool: ToolDef = {
     const accountLabel = acc.alias || acc.email || acc.id;
 
     const target =
-      spec.actionClass === "send"
-        ? String(norm.args.recipient_email ?? norm.args.thread_id ?? accountLabel).toLowerCase()
-        : `google:${accountLabel}`;
+      spec.actionClass === "send" ? String(norm.args.recipient_email ?? norm.args.thread_id ?? accountLabel).toLowerCase() : `google:${accountLabel}`;
     const purpose =
       action === "gmail_send"
         ? `Send email via ${accountLabel} (${acc.email ?? acc.id}) to ${norm.args.recipient_email}: "${norm.args.subject}"`
@@ -972,7 +1011,11 @@ function buildWorkspaceGateway(background: boolean, subagentTool: ToolDef, notif
         add_steps: { type: "array", items: { type: "string" }, description: "New step titles to add in goal_update" },
         status: { type: "string", enum: ["active", "done", "paused", "cancelled"], description: "New status for goal_update or tracking_done" },
         progress_note: str("Short progress note for goal_update"),
-        kind: { type: "string", enum: ["reminder", "monitor", "task", "todo", "question", "meeting"], description: "Kind for schedule_task or tracking_upsert" },
+        kind: {
+          type: "string",
+          enum: ["reminder", "monitor", "task", "todo", "question", "meeting"],
+          description: "Kind for schedule_task or tracking_upsert",
+        },
         item_id: num("Tracking item id for tracking_upsert or tracking_done"),
         content: str("Concise description for tracking_upsert"),
         due_at: str("Optional ISO 8601 due timestamp for tracking_upsert"),
@@ -990,7 +1033,11 @@ function buildWorkspaceGateway(background: boolean, subagentTool: ToolDef, notif
         doc_id: num("Document id for doc_get, doc_update_block, doc_append_blocks, or doc_comment_reply"),
         block_id: str("Target block id for doc_update_block or doc_comment_reply"),
         after_block_id: str("Optional block id to insert after for doc_append_blocks"),
-        block_type: { type: "string", enum: ["p", "h1", "h2", "h3", "bullet", "todo", "callout", "quote", "code", "divider"], description: "Block type for doc_update_block" },
+        block_type: {
+          type: "string",
+          enum: ["p", "h1", "h2", "h3", "bullet", "todo", "callout", "quote", "code", "divider"],
+          description: "Block type for doc_update_block",
+        },
         checked: { type: "boolean", description: "Todo checked state for doc_update_block" },
         resolve: { type: "boolean", description: "Resolve comment thread in doc_comment_reply" },
         markdown: str("Markdown body for doc_create or doc_append_blocks"),
@@ -1108,7 +1155,10 @@ function buildExtraMcpGateway(extraServers: ConnectedMcpServer[]): ToolDef {
   const summary = extraServers
     .map((s) =>
       s.offeredInfos.length > 12
-        ? `${s.name} (${s.offeredInfos.length} tools: ${s.offeredInfos.slice(0, 12).map((i) => i.name).join(", ")}, ...; call action list for all)`
+        ? `${s.name} (${s.offeredInfos.length} tools: ${s.offeredInfos
+            .slice(0, 12)
+            .map((i) => i.name)
+            .join(", ")}, ...; call action list for all)`
         : `${s.name} (${s.offeredInfos.map((i) => i.name).join(", ")})`,
     )
     .join("; ");
@@ -1141,9 +1191,40 @@ function buildExtraMcpGateway(extraServers: ConnectedMcpServer[]): ToolDef {
         };
       }
       if (action === "call") {
-        const serverName = String(a.server ?? "").trim();
-        const toolName = String(a.tool ?? "").trim();
-        if (!serverName || !toolName) return { error: "server and tool are required for call" };
+        const parsedArgs = parseJsonObj(a.args_json ?? a.args, "args_json");
+        if (parsedArgs.error) return { error: parsedArgs.error };
+        const extra: Record<string, unknown> = { ...(parsedArgs.value ?? {}) };
+
+        let serverName = String(a.server ?? extra.server ?? "").trim();
+        let toolName = String(a.tool ?? extra.tool ?? "").trim();
+        const serverFromExtra = !a.server && extra.server !== undefined;
+        const toolFromExtra = !a.tool && extra.tool !== undefined;
+
+        if (!serverName && toolName) {
+          const lowerTool = toolName.toLowerCase();
+          const byMcpPrefix = extraServers.find((s) => lowerTool.startsWith(`mcp__${s.name.toLowerCase()}__`));
+          if (byMcpPrefix) {
+            serverName = byMcpPrefix.name;
+            toolName = toolName.slice(`mcp__${byMcpPrefix.name}__`.length).trim();
+          } else {
+            const byDelim = extraServers.find((s) => lowerTool.startsWith(`${s.name.toLowerCase()}:`) || lowerTool.startsWith(`${s.name.toLowerCase()}/`));
+            if (byDelim) {
+              serverName = byDelim.name;
+              toolName = toolName.slice(byDelim.name.length + 1).trim();
+            } else if (extraServers.length === 1) {
+              serverName = extraServers[0]!.name;
+            } else {
+              const matches = extraServers.filter((s) => s.byRawName.has(toolName));
+              if (matches.length === 1) serverName = matches[0]!.name;
+            }
+          }
+        }
+
+        if (!serverName || !toolName) {
+          return {
+            error: "server and tool are required for call (pass top-level server and tool, e.g. action='call', server='example', tool='status')",
+          };
+        }
         const srv = extraServers.find((s) => s.name.toLowerCase() === serverName.toLowerCase());
         if (!srv) return { error: `Unknown extra MCP server "${serverName}". Available: ${extraServers.map((s) => s.name).join(", ")}` };
         const def = srv.byRawName.get(toolName);
@@ -1152,9 +1233,14 @@ function buildExtraMcpGateway(extraServers: ConnectedMcpServer[]): ToolDef {
             error: `Tool "${toolName}" is not offered by server "${srv.name}". Available: ${srv.offeredInfos.map((i) => i.name).join(", ")}`,
           };
         }
-        const parsedArgs = parseJsonObj(a.args_json ?? a.args, "args_json");
-        if (parsedArgs.error) return { error: parsedArgs.error };
-        const mapped = parsedArgs.value ?? {};
+        const mapped: Record<string, unknown> = { ...extra };
+        const defProps = ((def.parameters as any)?.properties ?? {}) as Record<string, unknown>;
+        if ((serverFromExtra || a.server !== undefined) && "server" in mapped && !Object.hasOwn(defProps, "server")) {
+          delete mapped.server;
+        }
+        if ((toolFromExtra || a.tool !== undefined) && "tool" in mapped && !Object.hasOwn(defProps, "tool")) {
+          delete mapped.tool;
+        }
         validateArgs(mapped, def.parameters);
         return def.run(mapped, ctx);
       }
@@ -1201,11 +1287,7 @@ export function buildPresentedTools(opts: {
   const menu: ToolDef[] = [gatewayTerminalTool, filesGatewayTool, webGatewayTool];
   if (composio) menu.push(googleGatewayTool);
   if (hasWindmill) menu.push(buildWindmillGateway(windmill!));
-  menu.push(
-    connectorsGatewayTool,
-    buildWorkspaceGateway(opts.background, opts.subagentTool, opts.notifyTool),
-    createGatewayTool,
-  );
+  menu.push(connectorsGatewayTool, buildWorkspaceGateway(opts.background, opts.subagentTool, opts.notifyTool), createGatewayTool);
   if (extraServers.length > 0) menu.push(buildExtraMcpGateway(extraServers));
   return menu;
 }
@@ -1267,9 +1349,9 @@ const subagentCreateTool: ToolDef = {
 
 export function buildSubagentTools(fullMenu: boolean, legacyTools?: ToolDef[]): ToolDef[] {
   if (fullMenu) {
-    return (legacyTools ?? [...webTools, ...memoryTools, memorySearchTool, ...planningTools, ...spaceTools, ...windmillTools, ...codeTools, ...connectorTools]).filter(
-      (t) => t.subagentSafe,
-    );
+    return (
+      legacyTools ?? [...webTools, ...memoryTools, memorySearchTool, ...planningTools, ...spaceTools, ...windmillTools, ...codeTools, ...connectorTools]
+    ).filter((t) => t.subagentSafe);
   }
   return [subagentFilesTool, subagentWebTool, subagentCreateTool];
 }

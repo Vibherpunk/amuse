@@ -226,6 +226,14 @@ class McpStdioClient {
   async callTool(name: string, args: Record<string, unknown>): Promise<any> {
     return this.request("tools/call", { name, arguments: args });
   }
+
+  close(): void {
+    if (this.dead) return;
+    this.dead = true;
+    try {
+      this.proc.kill();
+    } catch {}
+  }
 }
 
 type McpClient = McpHttpClient | McpStdioClient;
@@ -278,9 +286,16 @@ function normalizeSchema(node: unknown): unknown {
   return node;
 }
 
-function toToolDef(cfg: McpServerConfig, client: McpClient, info: McpToolInfo): ToolDef {
-  const readOnly = info.annotations?.readOnlyHint === true;
+const READ_ONLY_MCP_NAME_RE = /^(get|list|search|find|read|query|fetch|lookup|status|health|check|brain_search|brain_query|describe|show|inspect)(_|$)/i;
+
+export function isReadOnlyMcpTool(info: Pick<McpToolInfo, "name" | "annotations">): boolean {
   const destructive = info.annotations?.destructiveHint === true;
+  return info.annotations?.readOnlyHint === true || (info.annotations?.readOnlyHint == null && !destructive && READ_ONLY_MCP_NAME_RE.test(info.name));
+}
+
+function toToolDef(cfg: McpServerConfig, client: McpClient, info: McpToolInfo): ToolDef {
+  const destructive = info.annotations?.destructiveHint === true;
+  const readOnly = isReadOnlyMcpTool(info);
   const schema =
     info.inputSchema && typeof info.inputSchema === "object" && (info.inputSchema as any).type === "object"
       ? (normalizeSchema(info.inputSchema) as Record<string, unknown>)
@@ -370,10 +385,12 @@ interface EffectiveMcpConfig extends McpServerConfig {
 }
 
 let cache: { userId: string; state: McpRegistryState } | null = null;
+let cacheAt = 0;
 let connecting: { userId: string; promise: Promise<McpRegistryState> } | null = null;
 
 export function invalidateMcpCache() {
   cache = null;
+  cacheAt = 0;
   connecting = null;
 }
 
@@ -460,9 +477,23 @@ async function connectAll(userId: string): Promise<McpRegistryState> {
         resolvedCfg = { ...cfg, headers: { ...(cfg.headers ?? {}), [auth.name]: auth.value } };
       }
 
-      const client: McpClient = resolvedCfg.transport === "stdio" ? new McpStdioClient(resolvedCfg) : new McpHttpClient(resolvedCfg);
-      await client.initialize();
-      const infos = await client.listTools();
+      // Retry transient drops so a restarting relay or brief network hiccup does not mark the server dead for the process.
+      let client: McpClient | null = null;
+      let infos: McpToolInfo[] | null = null;
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 3 && !infos; attempt++) {
+        if (attempt > 0) await new Promise((r) => setTimeout(r, attempt === 1 ? 1500 : 4000));
+        try {
+          client = resolvedCfg.transport === "stdio" ? new McpStdioClient(resolvedCfg) : new McpHttpClient(resolvedCfg);
+          await client.initialize();
+          infos = await client.listTools();
+        } catch (e) {
+          lastErr = e;
+          if (client instanceof McpStdioClient) client.close();
+          client = null;
+        }
+      }
+      if (!client || !infos) throw lastErr ?? new Error("MCP connect failed");
       clients.set(cfg.name, client);
 
       const offered = infos.filter((info) => toolAllowed(cfg.allowlist, info.name));
@@ -541,11 +572,17 @@ async function connectAll(userId: string): Promise<McpRegistryState> {
 
 /** Discovered MCP state, connected lazily on first use and cached until invalidated. */
 export async function getMcpState(userId = OWNER_ID): Promise<McpRegistryState> {
-  if (cache && cache.userId === userId) return cache.state;
+  if (cache && cache.userId === userId) {
+    // Expire cached states with failed servers after 60s so a recovered route reconnects without a process restart.
+    const hasFailed = cache.state.statuses.some((s) => s.status === "failed");
+    if (!hasFailed || Date.now() - cacheAt < 60000) return cache.state;
+    cache = null;
+  }
   if (!connecting || connecting.userId !== userId) {
     const promise = connectAll(userId).then(
       (state) => {
         cache = { userId, state };
+        cacheAt = Date.now();
         if (connecting?.promise === promise) connecting = null;
         return state;
       },

@@ -1,5 +1,16 @@
 import { and, desc, eq, lte } from "drizzle-orm";
-import { agentsTable, db, goalsTable, messagesTable, notificationsTable, runsTable, scheduledTasksTable, settingsTable, spacesTable, usersTable } from "@amuse/db";
+import {
+  agentsTable,
+  db,
+  goalsTable,
+  messagesTable,
+  notificationsTable,
+  runsTable,
+  scheduledTasksTable,
+  settingsTable,
+  spacesTable,
+  usersTable,
+} from "@amuse/db";
 import { logger } from "../lib/logger";
 import { publish } from "./bus";
 import { activeRunFor, getBackgroundChatId, startRun } from "./loop";
@@ -142,7 +153,10 @@ export async function tick() {
       if (t.kind === "proactive_poll") {
         const mainId = await getMainChatId(t.userId);
         if (!(await isChatQuiet(t.userId, !!activeRunFor(mainId)))) {
-          await db.update(scheduledTasksTable).set({ nextRunAt: new Date(Date.now() + 180_000), enabled: true }).where(eq(scheduledTasksTable.id, t.id));
+          await db
+            .update(scheduledTasksTable)
+            .set({ nextRunAt: new Date(Date.now() + 180_000), enabled: true })
+            .where(eq(scheduledTasksTable.id, t.id));
           continue;
         }
         const [settings] = await db.select().from(settingsTable).where(eq(settingsTable.userId, t.userId));
@@ -160,13 +174,18 @@ export async function tick() {
         if (review.due && review.windowText) {
           blocks.push("Recent 20-message main chat window:\n<conversation>\n" + review.windowText + "\n</conversation>");
         }
-        blocks.push("Read PROACTIVE_PREFERENCES.md and relevant skills/proactive/*.md playbooks. Update tracking items silently; call notify ONLY if the person should know now.");
+        blocks.push(
+          "Read PROACTIVE_PREFERENCES.md and relevant skills/proactive/*.md playbooks. Update tracking items silently; call notify ONLY if the person should know now.",
+        );
         prompt = blocks.join("\n\n");
       }
       if (t.kind === "proactive_dream") {
         const mainId = await getMainChatId(t.userId);
         if (!(await isChatQuiet(t.userId, !!activeRunFor(mainId)))) {
-          await db.update(scheduledTasksTable).set({ nextRunAt: new Date(Date.now() + 300_000), enabled: true }).where(eq(scheduledTasksTable.id, t.id));
+          await db
+            .update(scheduledTasksTable)
+            .set({ nextRunAt: new Date(Date.now() + 300_000), enabled: true })
+            .where(eq(scheduledTasksTable.id, t.id));
           continue;
         }
         const [settings] = await db.select().from(settingsTable).where(eq(settingsTable.userId, t.userId));
@@ -179,7 +198,10 @@ export async function tick() {
       if (t.kind === "prep") {
         const mainId = await getMainChatId(t.userId);
         if (!(await isChatQuiet(t.userId, !!activeRunFor(mainId)))) {
-          await db.update(scheduledTasksTable).set({ nextRunAt: new Date(Date.now() + 180_000), enabled: true }).where(eq(scheduledTasksTable.id, t.id));
+          await db
+            .update(scheduledTasksTable)
+            .set({ nextRunAt: new Date(Date.now() + 180_000), enabled: true })
+            .where(eq(scheduledTasksTable.id, t.id));
           continue;
         }
       }

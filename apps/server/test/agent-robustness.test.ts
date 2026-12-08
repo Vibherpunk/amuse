@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  canonicalCallKey,
   dailyLimit,
+  docCreateTitleKey,
   interruptedRun,
   isLoopback,
+  isStalledPromiseReply,
   memoryTail,
   nextSchedule,
   reminderText,
@@ -91,5 +94,29 @@ describe("background robustness", () => {
   it("retries only transient failures", () => {
     for (const error of [{ status: 429 }, { status: 500 }, { status: 503 }, { name: "APIConnectionError" }]) expect(retryable(error)).toBe(true);
     for (const error of [{ status: 400 }, { status: 401 }, new Error("invalid arguments")]) expect(retryable(error)).toBe(false);
+  });
+
+  it("canonicalizes tool call keys independent of JSON property order", () => {
+    expect(canonicalCallKey("web", '{"b":2,"a":1}')).toBe(canonicalCallKey("web", '{"a":1,"b":2}'));
+    expect(canonicalCallKey("web", '{"a":1}')).not.toBe(canonicalCallKey("web", '{"a":2}'));
+    expect(canonicalCallKey("web", "not-json")).toBe("web|not-json");
+  });
+
+  it("extracts normalized doc_create keys across direct, workspace, and args_json forms", () => {
+    expect(docCreateTitleKey("doc_create", JSON.stringify({ title: "Nightly Brief — 2026-12-01" }))).toBe("nightly-brief-2026-12-01");
+    expect(docCreateTitleKey("workspace", JSON.stringify({ action: "doc_create", title: "Nightly Brief — 2026-12-01" }))).toBe("nightly-brief-2026-12-01");
+    expect(docCreateTitleKey("workspace", JSON.stringify({ action: "doc_create", args_json: JSON.stringify({ title: "Nested Title!" }) }))).toBe(
+      "nested-title",
+    );
+    expect(docCreateTitleKey("workspace", JSON.stringify({ action: "doc_create", title: "Untitled" }))).toBeNull();
+    expect(docCreateTitleKey("workspace", JSON.stringify({ action: "doc_list" }))).toBeNull();
+  });
+
+  it("detects short stalled promise replies while ignoring real or long replies", () => {
+    expect(isStalledPromiseReply("Alright, I have all the feeds from your prompt. Let me build the doc directly.")).toBe(true);
+    expect(isStalledPromiseReply("Right, calling it correctly now.")).toBe(true);
+    expect(isStalledPromiseReply("Created Nightly Brief — 2026-12-01 with today's top takeaways across feeds.")).toBe(false);
+    expect(isStalledPromiseReply("Let me know which option you want.")).toBe(false);
+    expect(isStalledPromiseReply(`Let me summarize: ${"x".repeat(300)}`)).toBe(false);
   });
 });

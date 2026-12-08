@@ -109,7 +109,10 @@ function loadMcpServers(): McpServerConfig[] {
     return parsed
       .filter(
         (s): s is McpServerConfig =>
-          !!s && typeof s.name === "string" && (s.transport === "http" || s.transport === "stdio") && (s.transport === "http" ? typeof s.url === "string" : typeof s.command === "string"),
+          !!s &&
+          typeof s.name === "string" &&
+          (s.transport === "http" || s.transport === "stdio") &&
+          (s.transport === "http" ? typeof s.url === "string" : typeof s.command === "string"),
       )
       .map((s) => {
         // A malformed allowlist is dropped (server behaves as unfiltered) rather than breaking the config.
@@ -133,3 +136,23 @@ export const fullToolMenu = process.env.AMUSE_FULL_TOOL_MENU === "1" || process.
 export const hardtruthBaseUrl = process.env.AMUSE_HARDTRUTH_URL || undefined;
 /** Bearer API token for HardTruth v2 daemon (loaded via .env, matches host ~/.hardtruth/daemon_api.key). */
 export const hardtruthApiToken = process.env.AMUSE_HARDTRUTH_TOKEN || "";
+
+/** Extra hostnames accepted by localOnlyGuard alongside loopback defaults (comma-separated in AMUSE_ALLOWED_HOSTS). */
+export function parseAllowedHosts(raw = process.env.AMUSE_ALLOWED_HOSTS): string[] {
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map((h) => h.trim().toLowerCase().replace(/:\d+$/, ""))
+    .filter((h) => h.length > 0 && h !== "*" && !/[\s/]/.test(h));
+}
+export const allowedHosts = parseAllowedHosts();
+
+export const DEFAULT_RUNTIME_NOTE =
+  "Runtime: Running locally on your owner's computer (or in a local Docker container), NOT in a hosted cloud. Only .local mDNS hostnames fail inside Docker containers — use an IP address, host.docker.internal, or a private tailnet hostname instead.";
+
+/** Optional operator override for the # Runtime section of the system prompt (AMUSE_RUNTIME_NOTE). */
+export function resolveRuntimeNote(raw = process.env.AMUSE_RUNTIME_NOTE): string {
+  const trimmed = raw?.trim();
+  return trimmed ? trimmed : DEFAULT_RUNTIME_NOTE;
+}
+export const runtimeNote = resolveRuntimeNote();

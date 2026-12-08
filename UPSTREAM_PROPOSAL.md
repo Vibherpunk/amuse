@@ -9,6 +9,7 @@ This proposal summarizes a set of tested, modular enhancements built on top of `
 **Problem:** Scheduled tasks alone act as stateless timers—there is no tracking ledger, event deduplication, delivery pacing, or feedback loop.
 
 **Proposed Design:**
+
 - **Postgres Schema (`tracking_items`, `proactive_events`, `proactive_deliveries`, `proactive_clues`, `proactive_rule_versions` + `scheduled_tasks.tracking_item_id`):**
   - Track open commitments, questions, and upcoming meetings/trips with idempotency keys (`tracking_upsert`, `tracking_list`, `tracking_done` inside the `workspace` gateway).
   - Auto-schedule a `prep` task (`2h` or `18h` prior) when a meeting is tracked >2 hours ahead, and cascade-disable linked tasks when marked `done`.
@@ -26,6 +27,7 @@ This proposal summarizes a set of tested, modular enhancements built on top of `
 **Problem:** `MEMORY.md` grows unwieldy over time, while simple `ILIKE` search misses multi-term queries and mixes derived summaries with raw chat logs.
 
 **Proposed Design:**
+
 - **Postgres GIN FTS + Reciprocal Rank Fusion (`memory_search`):**
   - Index `workspace_files.content` and `messages.content` with `pg_trgm`/GIN `tsvector` indexes (`websearch_to_tsquery` + `ts_rank_cd`, with `ILIKE` fallback) and merge ranked hits via RRF into `files`, `wiki_and_reports`, and `messages`.
 - **`<live_state>` Flashback (Prefix-Cache-Safe):**
@@ -41,6 +43,7 @@ This proposal summarizes a set of tested, modular enhancements built on top of `
 **Problem:** Markdown artifacts are read-only previews; users cannot co-edit block-by-block with the assistant or leave inline comments on a specific paragraph.
 
 **Proposed Design:**
+
 - **Structured Block Storage (`documents` table):** Store `DocBlock[]` (`p`, `h1`–`h3`, `bullet`, `todo`, `callout`, `quote`, `code`, `divider`, inline `comments[]`) in Postgres and automatically mirror each doc to `workspace_files` (`docs/<id>-<slug>.md`) so `memory_search` and Flashback index it automatically.
 - **Block Editor UI (`/docs` & `/docs/:id`):** Slash `/` command menu, auto-save, `.md` export, live SSE refresh, and per-block **Ask Amuse** (`POST /api/docs/:id/ask`) that opens an inline comment thread and targets only that `blockId`.
 - **`workspace` Gateway Actions:** `doc_list`, `doc_get`, `doc_create`, `doc_update_block` (surgical single-block edit), `doc_append_blocks`, and `doc_comment_reply`.
@@ -58,6 +61,7 @@ This proposal summarizes a set of tested, modular enhancements built on top of `
 **Problem:** Heavy neural TTS models consume 2.5–7 GB RAM each, and turn-based TTS waits for the entire LLM response before synthesizing audio.
 
 **Proposed Design:**
+
 - **Single-Container Lean Speech (`Speaches` CPU):** Pair `Systran/faster-whisper-base` (STT) with `speaches-ai/Kokoro-82M-v1.0-ONNX` (natural non-robotic TTS) inside one container (~690 MB RAM, ~290 ms warm synthesis latency).
 - **Overlapped Clause-by-Clause Streaming in `VoiceMode.tsx`:** Listen to `delta` SSE chunks during generation, dispatch `/api/voice/speak` as soon as each sentence/clause completes (`>= 20` chars), and drain decoded `AudioBuffer`s sequentially—cutting time-to-first-audio dramatically without needing WebRTC/LiveKit infrastructure. Tighten VAD silence endpointing to `750 ms`.
 

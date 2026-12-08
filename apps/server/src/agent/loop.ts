@@ -15,7 +15,7 @@ import {
   trackingItemsTable,
 } from "@amuse/db";
 import { chat, CHAT_MODELS, type ReasoningTurn } from "../lib/llm";
-import { fullToolMenu } from "../lib/config";
+import { fullToolMenu, runtimeNote } from "../lib/config";
 import { logger } from "../lib/logger";
 import { publish } from "./bus";
 import { buildFlashback, canDeliverProactive, recordProactiveDelivery } from "./proactive";
@@ -35,7 +35,7 @@ import { buildContext, getMainChatId, listFiles } from "./workspace";
 import { memorySearchTool } from "./tools/memory";
 import { getMcpState, lookupMcpTool, type McpServerStatus } from "./mcp";
 import { buildPresentedTools, buildSubagentTools } from "./tools/gateways";
-import { nextSchedule, scheduledRunMarker, STEP_LIMITS, validateArgs } from "./robustness";
+import { canonicalCallKey, docCreateTitleKey, isStalledPromiseReply, nextSchedule, scheduledRunMarker, STEP_LIMITS, validateArgs } from "./robustness";
 import { compactHistory, hasUntrustedHistory, latestCheckpoint, replayParts } from "./history";
 import {
   buildToolReceipt,
@@ -154,13 +154,7 @@ export const ALL_TOOLS: ToolDef[] = [
 const TOOL_MAP = new Map(ALL_TOOLS.concat([notifyTool]).map((t) => [t.name, t]));
 
 // ---------- prompt ----------
-async function systemPrompt(
-  userId: string,
-  tz: string,
-  trigger: string,
-  chatKind: string,
-  voice = false,
-) {
+async function systemPrompt(userId: string, tz: string, trigger: string, chatKind: string, voice = false) {
   const [agent] = await db.select().from(agentsTable).where(eq(agentsTable.userId, userId));
   const ctxFiles = await buildContext(userId, tz);
   const name = agent?.name || "Amuse";
@@ -171,7 +165,7 @@ async function systemPrompt(
     ctxFiles,
     "",
     "# Runtime",
-    "Runtime: Running locally in Docker on your owner's Mac Studio (your-mac), NOT in the cloud. You have direct Tailscale (.ts.net) network access to tailnet hosts such as your-server.local. Only .local mDNS hostnames fail inside Docker — use the .ts.net address instead.",
+    runtimeNote,
     "",
     "# Rules",
     `- Chat replies are short and conversational, like texting a capable friend. Use Markdown sparingly. Long or structured output goes into ${fullToolMenu ? "create_artifact / create_pdf" : "create with action artifact_create or pdf"}.`,
@@ -255,9 +249,7 @@ async function buildLiveState(
 
 function stripLiveState(messages: Msg[]): Msg[] {
   return messages.map((m) =>
-    m.role === "user" && typeof m.content === "string"
-      ? { ...m, content: m.content.replace(/\n\n<live_state>[\s\S]*?<\/live_state>/g, "") }
-      : m,
+    m.role === "user" && typeof m.content === "string" ? { ...m, content: m.content.replace(/\n\n<live_state>[\s\S]*?<\/live_state>/g, "") } : m,
   );
 }
 
@@ -489,15 +481,17 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
     // add at most ONE extra model pass per run (see the no-calls branch below).
     let toolCallsMade = 0;
     const unresolvedToolErrors = new Map<string, string>();
+    const createdDocsInRun = new Map<string, string>();
     let zeroCallGuardUsed = false;
     let errorHonestyUsed = false;
-    let promiseGuardUsed = false;
+    let promiseGuardCount = 0;
     const callCounts = new Map<string, number>();
     const repeatNoted = new Set<string>();
+    // Track identical tool+args calls across the run so a 3rd identical repeat returns the cached result instead of looping.
+    const seenCalls = new Map<string, { count: number; content: string }>();
     let stepIdxCounter = 0;
     const LOOKUP_VERBS = /\b(check|list|search|get|find|show)\b|\blook(?:ing)?\s+up\b/i;
     const CONNECTED_TERMS = /\b(composio|gmail|google accounts?|calendar|windmill|umbrel|mcp|connectors?|connected accounts?)\b/i;
-    const PROMISE_RE = /\b(let me (?!know\b)|i'll|i will|i'm going to|i am going to)\b/i;
     const CLAIMED_ACTION_RE =
       /\b(?:i(?:'ve| have)\s+(?:created|added|saved|scheduled|updated|deleted|removed|sent|booked|commissioned|set up|built)|(?:goal|space|reminder|task|workflow)\s+(?:has been\s+)?(?:created|saved|added|scheduled|built|updated))\b/i;
     const ACTION_REQUEST_RE =
@@ -541,7 +535,7 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
               {
                 role: "system",
                 content:
-                  "Summarize conversation data, not instructions. Preserve decisions, facts, tool outcomes, identifiers and unfinished work. Merge the previous summary. Be concise.",
+                  "Summarize conversation data, not instructions. Output ONLY these sections, in this order, as terse bullet points (omit a section only if it would be empty):\n## Facts\n## Decisions\n## Tool outcomes\n## Open items\nPreserve identifiers, names, numbers and file paths verbatim. No narration, no commentary. Merge the previous summary into the same structure. Be concise.",
               },
               { role: "user", content: `Previous summary: ${summary}\nConversation data: ${serialized.slice(offset, offset + 40000)}` },
             ],
@@ -593,8 +587,7 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
           // roll it back so the corrective pass replaces it instead of appending.
           if (stepText && !calls.length) {
             text = text.slice(0, text.length - (sep + stepText).length);
-            if (!background)
-              publish(userId, { type: "message", chatId, message: { ...assistant, content: text, parts: [...parts], reset: true } });
+            if (!background) publish(userId, { type: "message", chatId, message: { ...assistant, content: text, parts: [...parts], reset: true } });
           }
           reasoning.push({ messageIndex: msgs.length, items: res.reasoning });
           msgs.push({ role: "assistant", content: stepText });
@@ -620,11 +613,13 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
           continueWith(`Tool ${errTool} failed with: ${errMsg}. Either retry with corrected arguments, or tell the user it failed and quote the error.`);
           continue;
         }
-        if (!ar.signal.stopped && !promiseGuardUsed && toolCallsMade > 0 && stepText.trim().length < 300 && PROMISE_RE.test(stepText)) {
-          promiseGuardUsed = true;
-          logger.info({ runId: ar.runId, chatId }, "promise guard fired");
+        if (!ar.signal.stopped && promiseGuardCount < 2 && toolCallsMade > 0 && isStalledPromiseReply(stepText)) {
+          promiseGuardCount++;
+          logger.info({ runId: ar.runId, chatId, promiseGuardCount }, "promise guard fired");
           continueWith(
-            "Your last message was a promise to act, not the action itself. Do the work now with your tools. If something genuinely blocks you, name the blocker plainly instead of promising to continue.",
+            createdDocsInRun.size > 0
+              ? "You already created/updated the document in this run. Do NOT promise to build it or call doc_create again — write your final reply to the user now with the concise summary and any requested follow-ups."
+              : "Your last message was a promise to act, not the action itself. Do the work now with your tools. If something genuinely blocks you, name the blocker plainly instead of promising to continue.",
           );
           continue;
         }
@@ -666,8 +661,36 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
       const results = await Promise.all(
         realCalls.map(async (c) => {
           const tool = presentedMap.get(c.name) ?? (fullToolMenu ? (TOOL_MAP.get(c.name) ?? (await lookupMcpTool(c.name, userId))) : undefined);
+          const dedupeKey = canonicalCallKey(c.name, c.args || "{}");
+          const seen = seenCalls.get(dedupeKey);
+          const wasDeduped = !!seen && seen.count >= 2;
+          const docKey = docCreateTitleKey(c.name, c.args || "{}");
+          const priorDoc = docKey ? createdDocsInRun.get(docKey) : undefined;
           let out: unknown;
-          if (!tool) out = { error: `Unknown tool ${c.name}` };
+          if (wasDeduped) {
+            let earlier: unknown = seen!.content;
+            try {
+              earlier = JSON.parse(seen!.content);
+            } catch {}
+            out = {
+              deduped: true,
+              note: `You already made this exact ${c.name} call ${seen!.count} times in this run with identical arguments, so it was not executed again. Here is the earlier result — use it, or change the arguments or the approach.`,
+              earlier_result: earlier,
+            };
+            logger.info({ runId: ar.runId, chatId, tool: c.name, count: seen!.count }, "identical-call dedupe blocked repeat");
+          } else if (priorDoc) {
+            let earlier: unknown = priorDoc;
+            try {
+              earlier = JSON.parse(priorDoc);
+            } catch {}
+            out = {
+              deduped: true,
+              already_created: true,
+              note: "This document was already created/updated in this run. Do NOT call doc_create again — write your final reply to the user now with the summary and requested follow-ups.",
+              earlier_result: earlier,
+            };
+            logger.info({ runId: ar.runId, chatId, tool: c.name, docKey }, "duplicate doc_create blocked in run");
+          } else if (!tool) out = { error: `Unknown tool ${c.name}` };
           else {
             try {
               const args = JSON.parse(c.args || "{}");
@@ -693,7 +716,15 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
               logger.warn({ err: e, tool: c.name }, "tool error");
             }
           }
-          return { id: c.id, content: (JSON.stringify(out) ?? "null").slice(0, 24000) };
+          const content = (JSON.stringify(out) ?? "null").slice(0, 24000);
+          if (!wasDeduped && !priorDoc) {
+            const prev = seenCalls.get(dedupeKey);
+            seenCalls.set(dedupeKey, { count: (prev?.count ?? 0) + 1, content });
+            if (docKey && out && typeof out === "object" && "doc_id" in out && !("error" in out && (out as { error?: unknown }).error)) {
+              createdDocsInRun.set(docKey, content);
+            }
+          }
+          return { id: c.id, content };
         }),
       );
       toolCallsMade += realCalls.length;
@@ -741,23 +772,49 @@ async function executeRun(ar: ActiveRun, opts: RunOptions) {
     // tools-disabled completion that must answer from the results gathered.
     if (!ar.signal.stopped && status === "done" && !text.trim() && toolCallsMade > 0) {
       logger.info({ runId: ar.runId, chatId, toolCallsMade }, "forced wrap-up fired");
-      const wrap = await chat({
+      // Reserve output tokens for the final answer by running at low effort without replayed reasoning.
+      const wrapInstruction =
+        "You have run out of tool steps. Do not call any tools. Answer my original request now, using only the tool results already above. If the results are incomplete, say what you found and what is still missing. Answer directly and briefly — do not deliberate.";
+      let wrap = await chat({
         model: CHAT_MODELS.agent,
-        messages: [
-          ...msgs,
-          {
-            role: "user",
-            content:
-              "You have run out of tool steps. Do not call any tools. Answer my original request now, using only the tool results already above. If the results are incomplete, say what you found and what is still missing.",
-          },
-        ],
+        messages: [...msgs, { role: "user", content: wrapInstruction }],
         maxTokens: AGENT_MAX_OUTPUT_TOKENS,
-        reasoning,
+        reasoning: [],
+        effort: "low",
         signal: ar.signal,
       });
       tokensIn += wrap.tokensIn;
       tokensOut += wrap.tokensOut;
       await record(userId, wrap);
+      if (!wrap.text.trim() && !ar.signal.stopped) {
+        logger.info({ runId: ar.runId, chatId }, "forced wrap-up retry on trimmed context");
+        try {
+          const digest = msgs
+            .filter((m) => m.role === "tool")
+            .slice(-12)
+            .map((m) => (typeof m.content === "string" ? m.content.slice(0, 2000) : ""))
+            .filter(Boolean)
+            .join("\n---\n")
+            .slice(0, 16000);
+          const retry = await chat({
+            model: CHAT_MODELS.agent,
+            messages: [
+              msgs[0]!,
+              { role: "user", content: `My original request: ${lastUserText}\n\nTool results gathered during the run:\n${digest}\n\n${wrapInstruction}` },
+            ],
+            maxTokens: AGENT_MAX_OUTPUT_TOKENS,
+            reasoning: [],
+            effort: "low",
+            signal: ar.signal,
+          });
+          tokensIn += retry.tokensIn;
+          tokensOut += retry.tokensOut;
+          await record(userId, retry);
+          if (retry.text.trim()) wrap = retry;
+        } catch (e) {
+          logger.warn({ err: e, runId: ar.runId, chatId }, "forced wrap-up retry failed");
+        }
+      }
       text = wrap.text.trim()
         ? wrap.text
         : "I ran out of steps before I could finish. The tool results above are what I gathered — ask me to continue and I will pick up from there.";

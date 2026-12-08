@@ -75,7 +75,7 @@ export const memorySearchTool: ToolDef = {
       )
       .limit(10);
 
-    const fusedFiles = reciprocalRankFusion([ftsFiles, literalFiles], (f) => f.path).slice(0, 10);
+    const fusedFiles = reciprocalRankFusion([ftsFiles, literalFiles], (f) => f.path).slice(0, 6);
 
     // 2. Original messages (FTS + literal fallback fused via RRF)
     let ftsMessages: Array<{ id: number; chatId: number; content: string }> = [];
@@ -100,12 +100,12 @@ export const memorySearchTool: ToolDef = {
       .orderBy(desc(messagesTable.id))
       .limit(10);
 
-    const fusedMessages = reciprocalRankFusion([ftsMessages, literalMessages], (m) => String(m.id)).slice(0, 10);
+    const fusedMessages = reciprocalRankFusion([ftsMessages, literalMessages], (m) => String(m.id)).slice(0, 6);
 
     const excerpt = (content: string) => {
       const i = content.toLowerCase().indexOf(cleanQuery.toLowerCase());
-      if (i < 0) return content.slice(0, 1600);
-      return content.slice(Math.max(0, i - 200), Math.max(0, i - 200) + 1600);
+      if (i < 0) return content.slice(0, 1200);
+      return content.slice(Math.max(0, i - 200), Math.max(0, i - 200) + 1200);
     };
 
     const mappedFiles = fusedFiles.map((f) => ({ ...f, content: excerpt(f.content) }));

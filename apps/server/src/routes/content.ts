@@ -1,7 +1,17 @@
 import net from "node:net";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { and, asc, desc, eq, ne } from "drizzle-orm";
-import { artifactsTable, browserSessionsTable, connectorsTable, credentialsTable, db, mcpServersTable, messagesTable, scheduledTasksTable, spacesTable } from "@amuse/db";
+import {
+  artifactsTable,
+  browserSessionsTable,
+  connectorsTable,
+  credentialsTable,
+  db,
+  mcpServersTable,
+  messagesTable,
+  scheduledTasksTable,
+  spacesTable,
+} from "@amuse/db";
 import { publish } from "../agent/bus";
 import { SANDBOX_CSP } from "../agent/sentinel";
 import { API_PRESETS, CATALOG } from "../agent/connectors";
@@ -280,7 +290,9 @@ router.get("/connectors", async (req, res) => {
 
 /** Private/loopback/link-local/CGNAT IPv4 ranges — the IPv4 half of the private-host rule. */
 function isPrivateIPv4(a: number, b: number): boolean {
-  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+  return (
+    a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)
+  );
 }
 
 /** Expand an IPv6 literal to its 8 groups, or null if it doesn't parse. Embedded IPv4 tails become two groups. */
@@ -335,7 +347,16 @@ function isPrivateHost(hostname: string): boolean {
     .replace(/^\[|\]$/g, "")
     .replace(/\.$/, "");
   if (h.includes(":") || net.isIP(h) === 6) return isPrivateIPv6(h); // IPv6 literals are parsed explicitly, never via the single-label branch
-  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h.endsWith(".lan") || h.endsWith(".home.arpa") || h.endsWith(".ts.net")) return true;
+  if (
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h.endsWith(".local") ||
+    h.endsWith(".internal") ||
+    h.endsWith(".lan") ||
+    h.endsWith(".home.arpa") ||
+    h.endsWith(".ts.net")
+  )
+    return true;
   const m = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
   if (m) return isPrivateIPv4(Number(m[1]), Number(m[2]));
   if (net.isIP(h)) return false; // an IP literal that matched nothing above is public
@@ -426,7 +447,9 @@ async function maybeDeleteConnectorCredential(userId: string, conn: typeof conne
 
 router.post("/connectors/custom", async (req, res) => {
   const userId = uid(req);
-  const name = String(req.body?.name ?? "").trim().slice(0, 60);
+  const name = String(req.body?.name ?? "")
+    .trim()
+    .slice(0, 60);
   if (!name) {
     res.status(400).json({ error: "Name is required" });
     return;
@@ -496,7 +519,12 @@ router.post("/connectors/custom", async (req, res) => {
       return;
     }
   }
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "connector";
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "connector";
   let provider = `custom-${slug}`;
   for (let n = 2; ; n++) {
     const [existing] = await db
@@ -636,7 +664,9 @@ router.patch("/connectors/:provider", async (req, res) => {
         }
       }
       if (Object.hasOwn(req.body, "name")) {
-        const name = String(req.body.name ?? "").trim().slice(0, 60);
+        const name = String(req.body.name ?? "")
+          .trim()
+          .slice(0, 60);
         if (!name) throw new Error("Name can't be empty.");
         patch.displayName = name;
       }
@@ -778,8 +808,7 @@ router.post("/credentials", async (req, res) => {
     // header template carries the pair. A username is mandatory — without one the
     // connector could never authenticate.
     if (auth === "basic" && !headerTemplate) headerTemplate = "Authorization: Basic {token}";
-    if (isBasicHeaderTemplate(headerTemplate) && !(username && parseUsername(username)))
-      throw new Error("A username is required for Basic authentication.");
+    if (isBasicHeaderTemplate(headerTemplate) && !(username && parseUsername(username))) throw new Error("A username is required for Basic authentication.");
   } catch (e) {
     res.status(400).json({ error: (e as Error).message });
     return;
@@ -893,7 +922,9 @@ router.get("/vault", async (req, res) => {
 
 router.post("/vault", async (req, res) => {
   const userId = uid(req);
-  const label = String(req.body?.label ?? "").trim().slice(0, 100);
+  const label = String(req.body?.label ?? "")
+    .trim()
+    .slice(0, 100);
   if (!label) {
     res.status(400).json({ error: "Label is required." });
     return;
@@ -947,7 +978,9 @@ router.patch("/vault/:id", async (req, res) => {
   const patch: { label?: string; host?: string | null; username?: string | null; secret?: string; kind?: string } = {};
   try {
     if (Object.hasOwn(req.body ?? {}, "label")) {
-      const label = String(req.body.label ?? "").trim().slice(0, 100);
+      const label = String(req.body.label ?? "")
+        .trim()
+        .slice(0, 100);
       if (!label) throw new Error("Label cannot be empty.");
       patch.label = label;
     }
@@ -1027,10 +1060,12 @@ function parseMcpAuthHeader(raw: unknown): string {
 function parseAllowlistInput(raw: unknown): string[] | null {
   if (raw === undefined || raw === null || raw === "") return null;
   if (Array.isArray(raw)) {
-    const cleaned = raw.map((x) => {
-      if (typeof x !== "string") throw new Error("Allowlist entries must be strings.");
-      return x.trim();
-    }).filter(Boolean);
+    const cleaned = raw
+      .map((x) => {
+        if (typeof x !== "string") throw new Error("Allowlist entries must be strings.");
+        return x.trim();
+      })
+      .filter(Boolean);
     return cleaned.length ? cleaned : null;
   }
   if (typeof raw === "string") {
@@ -1222,7 +1257,7 @@ router.post("/browser/:id/control", async (req, res) => {
 let whisperWarmed = false;
 
 /** A 1-second silent WAV (16 kHz mono PCM) used to force the transcription model to load. */
-function silentWav(): Buffer {
+function silentWav(): Buffer<ArrayBuffer> {
   const samples = 16000;
   const buf = Buffer.alloc(44 + samples * 2);
   buf.write("RIFF", 0);
