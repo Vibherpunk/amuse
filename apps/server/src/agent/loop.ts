@@ -15,7 +15,7 @@ import {
   trackingItemsTable,
 } from "@amuse/db";
 import { chat, CHAT_MODELS, type ReasoningTurn } from "../lib/llm";
-import { fullToolMenu } from "../lib/config";
+import { fullToolMenu, runtimeNote } from "../lib/config";
 import { logger } from "../lib/logger";
 import { publish } from "./bus";
 import { buildFlashback, canDeliverProactive, recordProactiveDelivery } from "./proactive";
@@ -171,7 +171,7 @@ async function systemPrompt(
     ctxFiles,
     "",
     "# Runtime",
-    "Runtime: Running locally in Docker on your owner's Mac Studio (your-mac), NOT in the cloud. You have direct Tailscale (.ts.net) network access to tailnet hosts such as your-server.local. Only .local mDNS hostnames fail inside Docker — use the .ts.net address instead.",
+    runtimeNote,
     "",
     "# Rules",
     `- Chat replies are short and conversational, like texting a capable friend. Use Markdown sparingly. Long or structured output goes into ${fullToolMenu ? "create_artifact / create_pdf" : "create with action artifact_create or pdf"}.`,

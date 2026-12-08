@@ -6,9 +6,9 @@ services:
       PRELOAD_MODELS: '["Systran/faster-whisper-base", "speaches-ai/Kokoro-82M-v1.0-ONNX"]'
       WHISPER__TTL: "-1"
     volumes:
-      - /Users/ai/speaches-data:/data
+      - ${AMUSE_SPEACHES_DATA_DIR:-./.data/speaches}:/data
     ports:
-      - "127.0.0.1:8001:8000"
+      - "127.0.0.1:${AMUSE_SPEACHES_PORT:-8001}:8000"
 
   amuse:
     environment:
