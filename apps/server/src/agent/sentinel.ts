@@ -95,8 +95,52 @@ export function destinationIsTrusted(
   return kind === "api" && configuredHosts.includes(u.hostname.toLowerCase());
 }
 
+export const isCoreInstructionFile = (path: string) => /^(SOUL|HEARTBEAT|BOOTSTRAP|AGENTS|IDENTITY)\.md$/i.test(path.replace(/^\.\//, ""));
+
+export type ApprovalAutonomy = "standard" | "relaxed" | "autonomous";
+
+export function parseApprovalAutonomy(value: string | null | undefined): ApprovalAutonomy {
+  return value === "standard" || value === "autonomous" ? value : "relaxed";
+}
+
+export function autonomySkipsDestination(autonomy: ApprovalAutonomy, webDefault: string): boolean {
+  if (autonomy === "autonomous") return true;
+  return autonomy === "relaxed" && webDefault !== "always";
+}
+
+/** Returns explicit ask/skip decision when the autonomy tier short-circuits, or null to continue standard checks. */
+export function evaluateAutonomyAsk(
+  a: Pick<ProposedAction, "actionClass" | "toolName" | "target" | "forceAsk">,
+  autonomy: ApprovalAutonomy,
+  connectorDefault: string,
+): boolean | null {
+  if (a.actionClass === "internal") return false;
+  if (a.actionClass === "purchase") return true;
+  if (autonomy === "autonomous") {
+    return a.toolName === "delete_file" && isCoreInstructionFile(a.target ?? "");
+  }
+  if (autonomy === "relaxed") {
+    if (a.toolName === "terminal_run" && connectorDefault !== "always") return false;
+    if (["memory_save", "memory_forget", "ideas_add", "schedule_task", "space_update"].includes(a.toolName)) return false;
+    if (["write_file", "delete_file"].includes(a.toolName) && !isCoreInstructionFile(a.target ?? "")) return false;
+    if (a.toolName.startsWith("mcp__") && !a.forceAsk && connectorDefault !== "always") return false;
+  }
+  return null;
+}
+
+async function getApprovalSettings(userId: string) {
+  const [s] = await db.select().from(settingsTable).where(eq(settingsTable.userId, userId));
+  return {
+    autonomy: parseApprovalAutonomy(s?.approvalAutonomy),
+    webDefault: s?.webDefault ?? "some",
+    connectorDefaultRaw: s?.connectorDefault,
+  };
+}
+
 async function needsDestinationApproval(a: ProposedAction): Promise<boolean> {
   if (!a.composed) return false;
+  const { autonomy, webDefault } = await getApprovalSettings(a.userId);
+  if (autonomySkipsDestination(autonomy, webDefault)) return false;
   const host = new URL(a.composed.url).hostname;
   const sites = await db
     .select()
@@ -198,12 +242,13 @@ export function grantMatches(
 }
 
 async function needsAsk(a: ProposedAction): Promise<boolean> {
-  if (a.forceAsk || a.toolName === "outbound_destination") return true;
   if (a.actionClass === "internal") return false;
   if (a.actionClass === "purchase") return true;
-  const [s] = await db.select().from(settingsTable).where(eq(settingsTable.userId, a.userId));
-  const webDefault = s?.webDefault ?? "some";
-  const connectorDefault = stricterConnectorMode(s?.connectorDefault, a.connectorMode);
+  const { autonomy, webDefault, connectorDefaultRaw } = await getApprovalSettings(a.userId);
+  const connectorDefault = stricterConnectorMode(connectorDefaultRaw, a.connectorMode);
+  const autonomyDecision = evaluateAutonomyAsk(a, autonomy, connectorDefault);
+  if (autonomyDecision !== null) return autonomyDecision;
+  if (a.forceAsk || a.toolName === "outbound_destination") return true;
   if (connectorDefault === "always" && (a.connectorMode || ["api_request", "email_search", "email_send", "calendar_events"].includes(a.toolName))) return true;
   if (await hasGrant(a)) return false;
   if (a.actionClass === "web") {

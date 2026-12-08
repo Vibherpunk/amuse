@@ -489,6 +489,7 @@ router.get("/settings", async (req, res) => {
 router.patch("/settings", async (req, res) => {
   const patch: Record<string, unknown> = {};
   for (const k of ["connectorDefault", "webDefault", "notifications", "voice", "timezone"]) if (Object.hasOwn(req.body ?? {}, k)) patch[k] = req.body[k];
+  if (["standard", "relaxed", "autonomous"].includes(req.body?.approvalAutonomy)) patch.approvalAutonomy = req.body.approvalAutonomy;
   if (Object.keys(patch).length)
     await db
       .update(settingsTable)

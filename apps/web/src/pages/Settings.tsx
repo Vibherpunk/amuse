@@ -449,9 +449,29 @@ function PermissionsSettings() {
   const s = data?.settings;
   const save = async (body: any) => (await patch("/settings", body), qc.invalidateQueries({ queryKey: ["settings"] }));
   if (!s) return null;
+  const autonomy = s.approvalAutonomy ?? "relaxed";
+  const autonomyDesc =
+    autonomy === "autonomous"
+      ? "Runs almost everything without asking. Only asks before purchases/payments and deleting core instruction files."
+      : autonomy === "relaxed"
+        ? "Runs terminal commands, browses websites, saves memories, and uses MCP/schedules freely. Still asks before sending messages, submitting forms, or purchases."
+        : "Asks before terminal commands, unmentioned websites, memory writes after web reads, and external actions.";
   return (
     <>
       <Section title="Permissions" desc="When your agent should check with you first.">
+        <Row label="Approval level" desc={autonomyDesc}>
+          <div className="shrink-0">
+            <Segmented
+              value={autonomy}
+              onChange={(v) => save({ approvalAutonomy: v })}
+              options={[
+                { value: "standard", label: "Standard" },
+                { value: "relaxed", label: "Relaxed" },
+                { value: "autonomous", label: "Autonomous" },
+              ]}
+            />
+          </div>
+        </Row>
         <Row
           label="Connectors"
           desc={s.connectorDefault === "some" ? "Asks before changes, and the first time a saved key is used" : "Asks before every connector action"}
