@@ -114,11 +114,7 @@ export async function webSearchAll(
     }
     return openaiSearch(query, max);
   }
-  try {
-    return await openaiSearch(query, max);
-  } catch {
-    return bingSearch(query, max);
-  }
+  return openaiSearch(query, max);
 }
 
 export async function fetchPage(url: string, maxChars = 14000) {

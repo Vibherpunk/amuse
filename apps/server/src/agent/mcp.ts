@@ -123,14 +123,6 @@ class McpHttpClient {
   async callTool(name: string, args: Record<string, unknown>): Promise<any> {
     return this.request("tools/call", { name, arguments: args });
   }
-
-  close(): void {
-    if (this.dead) return;
-    this.dead = true;
-    try {
-      this.proc.kill();
-    } catch {}
-  }
 }
 
 class McpStdioClient {

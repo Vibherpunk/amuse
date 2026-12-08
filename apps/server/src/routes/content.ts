@@ -1222,7 +1222,7 @@ router.post("/browser/:id/control", async (req, res) => {
 let whisperWarmed = false;
 
 /** A 1-second silent WAV (16 kHz mono PCM) used to force the transcription model to load. */
-function silentWav(): Buffer {
+function silentWav(): Buffer<ArrayBuffer> {
   const samples = 16000;
   const buf = Buffer.alloc(44 + samples * 2);
   buf.write("RIFF", 0);
