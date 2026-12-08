@@ -186,6 +186,8 @@ export interface ChatOpts {
   onText?: (delta: string) => void;
   signal?: { stopped: boolean };
   reasoning?: ReasoningTurn[];
+  /** Per-call reasoning effort override; defaults to the configured REASONING_EFFORT. */
+  effort?: string;
 }
 
 export async function chat(o: ChatOpts): Promise<LlmResult> {
@@ -221,7 +223,7 @@ async function chatOnceChatCompletions(o: ChatOpts): Promise<LlmResult> {
     ...(o.maxTokens ? { max_tokens: o.maxTokens } : {}),
     frequency_penalty: o.frequencyPenalty ?? 0.3,
     presence_penalty: o.presencePenalty ?? 0.2,
-    reasoning_effort: REASONING_EFFORT,
+    reasoning_effort: o.effort ?? REASONING_EFFORT,
     ...(o.json ? { response_format: { type: "json_object" } } : {}),
   };
   if (!o.onText) {
@@ -319,7 +321,7 @@ async function chatOnce(o: ChatOpts): Promise<LlmResult> {
     input,
     include: ["reasoning.encrypted_content"],
     tools: toTools(o.tools),
-    reasoning: { effort: REASONING_EFFORT },
+    reasoning: { effort: o.effort ?? REASONING_EFFORT },
     store: false,
     ...(o.maxTokens ? { max_output_tokens: o.maxTokens } : {}),
     frequency_penalty: o.frequencyPenalty ?? 0.3,

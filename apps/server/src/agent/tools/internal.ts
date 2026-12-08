@@ -807,7 +807,7 @@ export const docTools: ToolDef[] = [
     name: "doc_create",
     skill: "Docs",
     status: "Creating doc",
-    description: "Create a collaborative Notion-style document from markdown or blocks.",
+    description: "Create a collaborative Notion-style document from markdown or blocks (updates in place if a titled document with the same name already exists).",
     parameters: obj(
       {
         title: str("Document title"),
@@ -822,6 +822,25 @@ export const docTools: ToolDef[] = [
       const emoji = String(a.emoji ?? "📝").trim().slice(0, 16) || "📝";
       const blocks = parseBlocksInput(a.markdown, a.blocks);
       const slug = slugifyDoc(title);
+      if (slug !== "untitled") {
+        const [existing] = await db
+          .select()
+          .from(documentsTable)
+          .where(and(eq(documentsTable.userId, ctx.userId), eq(documentsTable.slug, slug)))
+          .orderBy(desc(documentsTable.updatedAt))
+          .limit(1);
+        if (existing) {
+          const [updated] = await db
+            .update(documentsTable)
+            .set({ title, emoji, blocks, updatedAt: new Date() })
+            .where(and(eq(documentsTable.id, existing.id), eq(documentsTable.userId, ctx.userId)))
+            .returning();
+          await syncDocToWorkspace(ctx.userId, updated!);
+          publish(ctx.userId, { type: "refresh", what: "docs" });
+          await ctx.activity("skill", `Updated doc: ${title}`, { docId: updated!.id }, "Docs");
+          return { doc_id: updated!.id, title: updated!.title, url: `/docs/${updated!.id}`, block_count: blocks.length, updated: true };
+        }
+      }
       const [doc] = await db
         .insert(documentsTable)
         .values({ userId: ctx.userId, title, emoji, slug, blocks })

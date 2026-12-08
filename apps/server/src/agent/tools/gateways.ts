@@ -1141,9 +1141,42 @@ function buildExtraMcpGateway(extraServers: ConnectedMcpServer[]): ToolDef {
         };
       }
       if (action === "call") {
-        const serverName = String(a.server ?? "").trim();
-        const toolName = String(a.tool ?? "").trim();
-        if (!serverName || !toolName) return { error: "server and tool are required for call" };
+        const parsedArgs = parseJsonObj(a.args_json ?? a.args, "args_json");
+        if (parsedArgs.error) return { error: parsedArgs.error };
+        const extra: Record<string, unknown> = { ...(parsedArgs.value ?? {}) };
+
+        let serverName = String(a.server ?? extra.server ?? "").trim();
+        let toolName = String(a.tool ?? extra.tool ?? "").trim();
+        const serverFromExtra = !a.server && extra.server !== undefined;
+        const toolFromExtra = !a.tool && extra.tool !== undefined;
+
+        if (!serverName && toolName) {
+          const lowerTool = toolName.toLowerCase();
+          const byMcpPrefix = extraServers.find((s) => lowerTool.startsWith(`mcp__${s.name.toLowerCase()}__`));
+          if (byMcpPrefix) {
+            serverName = byMcpPrefix.name;
+            toolName = toolName.slice(`mcp__${byMcpPrefix.name}__`.length).trim();
+          } else {
+            const byDelim = extraServers.find(
+              (s) => lowerTool.startsWith(`${s.name.toLowerCase()}:`) || lowerTool.startsWith(`${s.name.toLowerCase()}/`),
+            );
+            if (byDelim) {
+              serverName = byDelim.name;
+              toolName = toolName.slice(byDelim.name.length + 1).trim();
+            } else if (extraServers.length === 1) {
+              serverName = extraServers[0]!.name;
+            } else {
+              const matches = extraServers.filter((s) => s.byRawName.has(toolName));
+              if (matches.length === 1) serverName = matches[0]!.name;
+            }
+          }
+        }
+
+        if (!serverName || !toolName) {
+          return {
+            error: "server and tool are required for call (pass top-level server and tool, e.g. action='call', server='example', tool='status')",
+          };
+        }
         const srv = extraServers.find((s) => s.name.toLowerCase() === serverName.toLowerCase());
         if (!srv) return { error: `Unknown extra MCP server "${serverName}". Available: ${extraServers.map((s) => s.name).join(", ")}` };
         const def = srv.byRawName.get(toolName);
@@ -1152,9 +1185,14 @@ function buildExtraMcpGateway(extraServers: ConnectedMcpServer[]): ToolDef {
             error: `Tool "${toolName}" is not offered by server "${srv.name}". Available: ${srv.offeredInfos.map((i) => i.name).join(", ")}`,
           };
         }
-        const parsedArgs = parseJsonObj(a.args_json ?? a.args, "args_json");
-        if (parsedArgs.error) return { error: parsedArgs.error };
-        const mapped = parsedArgs.value ?? {};
+        const mapped: Record<string, unknown> = { ...extra };
+        const defProps = ((def.parameters as any)?.properties ?? {}) as Record<string, unknown>;
+        if ((serverFromExtra || a.server !== undefined) && "server" in mapped && !Object.hasOwn(defProps, "server")) {
+          delete mapped.server;
+        }
+        if ((toolFromExtra || a.tool !== undefined) && "tool" in mapped && !Object.hasOwn(defProps, "tool")) {
+          delete mapped.tool;
+        }
         validateArgs(mapped, def.parameters);
         return def.run(mapped, ctx);
       }

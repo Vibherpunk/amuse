@@ -139,3 +139,58 @@ export function hasActionEvidence(
     )
   );
 }
+
+/** Canonicalize a tool call by tool name and sorted top-level JSON arguments for identical-call dedupe. */
+export function canonicalCallKey(name: string, argsRaw: string): string {
+  try {
+    const parsed = JSON.parse(argsRaw || "{}") as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return `${name}|${argsRaw}`;
+    const sorted = Object.keys(parsed)
+      .sort()
+      .map((k) => `${k}=${JSON.stringify(parsed[k])}`)
+      .join("&");
+    return `${name}|${sorted}`;
+  } catch {
+    return `${name}|${argsRaw}`;
+  }
+}
+
+/** Normalize a doc_create call's title slug so repeat calls in one run can be deduped. */
+export function docCreateTitleKey(toolName: string, argsRaw: string): string | null {
+  try {
+    const parsed = JSON.parse(argsRaw || "{}") as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+    if (toolName !== "doc_create" && !(toolName === "workspace" && parsed.action === "doc_create")) {
+      return null;
+    }
+    let title = typeof parsed.title === "string" ? parsed.title : "";
+    if (!title && typeof parsed.args_json === "string") {
+      try {
+        const extra = JSON.parse(parsed.args_json) as Record<string, unknown>;
+        if (typeof extra?.title === "string") title = extra.title;
+      } catch {}
+    } else if (!title && parsed.args && typeof parsed.args === "object") {
+      const extra = parsed.args as Record<string, unknown>;
+      if (typeof extra.title === "string") title = extra.title;
+    }
+    const slug = title
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60);
+    return slug && slug !== "untitled" ? slug : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when a short no-tool reply stalls with a promise to act instead of finishing. */
+export function isStalledPromiseReply(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length >= 300) return false;
+  return (
+    /\b(let me (?!know\b)|i'll|i will|i'm going to|i am going to)\b/i.test(trimmed) ||
+    /\b(?:calling|checking|fetching|pulling|running|building|creating|updating|writing|drafting)\b[\s\S]{0,45}\bnow\b[.!]?$/i.test(trimmed)
+  );
+}
