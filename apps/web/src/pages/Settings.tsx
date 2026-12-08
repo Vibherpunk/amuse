@@ -429,7 +429,7 @@ function PermissionsSettings() {
   const s = data?.settings;
   const save = async (body: any) => (await patch("/settings", body), qc.invalidateQueries({ queryKey: ["settings"] }));
   if (!s) return null;
-  const autonomy = s.approvalAutonomy ?? "relaxed";
+  const autonomy = s.approvalAutonomy ?? "standard";
   const autonomyDesc =
     autonomy === "autonomous"
       ? "Runs almost everything without asking. Only asks before purchases/payments and deleting core instruction files."

@@ -100,7 +100,7 @@ export const isCoreInstructionFile = (path: string) => /^(SOUL|HEARTBEAT|BOOTSTR
 export type ApprovalAutonomy = "standard" | "relaxed" | "autonomous";
 
 export function parseApprovalAutonomy(value: string | null | undefined): ApprovalAutonomy {
-  return value === "standard" || value === "autonomous" ? value : "relaxed";
+  return value === "relaxed" || value === "autonomous" ? value : "standard";
 }
 
 export function autonomySkipsDestination(autonomy: ApprovalAutonomy, webDefault: string): boolean {

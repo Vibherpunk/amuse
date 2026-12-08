@@ -290,7 +290,7 @@ export const settingsTable = pgTable("settings", {
     .references(() => usersTable.id, { onDelete: "cascade" }),
   connectorDefault: varchar("connector_default", { length: 12 }).notNull().default("some"), // some | always
   webDefault: varchar("web_default", { length: 12 }).notNull().default("some"), // some | always
-  approvalAutonomy: varchar("approval_autonomy", { length: 16 }).notNull().default("relaxed"), // standard | relaxed | autonomous
+  approvalAutonomy: varchar("approval_autonomy", { length: 16 }).notNull().default("standard"), // standard | relaxed | autonomous
   notifications: boolean("notifications").notNull().default(true),
   voice: varchar("voice", { length: 30 }).notNull().default("alloy"),
   timezone: varchar("timezone", { length: 60 }).notNull().default("America/Los_Angeles"),

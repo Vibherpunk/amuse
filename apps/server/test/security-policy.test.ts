@@ -187,10 +187,10 @@ describe("secret placement, scrubbing, generated content and IP guards", () => {
 });
 
 describe("3-tier approval autonomy policy", () => {
-  it("normalizes approvalAutonomy values with relaxed as default", () => {
-    expect(parseApprovalAutonomy(undefined)).toBe("relaxed");
-    expect(parseApprovalAutonomy("unknown")).toBe("relaxed");
-    expect(parseApprovalAutonomy("standard")).toBe("standard");
+  it("normalizes approvalAutonomy values with standard as default", () => {
+    expect(parseApprovalAutonomy(undefined)).toBe("standard");
+    expect(parseApprovalAutonomy("unknown")).toBe("standard");
+    expect(parseApprovalAutonomy("relaxed")).toBe("relaxed");
     expect(parseApprovalAutonomy("autonomous")).toBe("autonomous");
   });
 
