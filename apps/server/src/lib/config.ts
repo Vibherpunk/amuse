@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isTailnetIp, normalizeHostHeader } from "./tailnet";
 
 /** Your OpenAI key runs everything: the agent, image generation, transcription and spoken replies. */
 export const openaiApiKey = process.env.OPENAI_API_KEY ?? "";
@@ -65,11 +66,21 @@ function loadSecretKey(): string {
 }
 export const secretKey = loadSecretKey();
 
+/** Returns an error when AMUSE_TAILNET_IP is set to a non-Tailscale address (such as 0.0.0.0 or a LAN/public IP). */
+export function validateTailnetBindIp(raw = process.env.AMUSE_TAILNET_IP): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  if (isTailnetIp(trimmed)) return null;
+  return `AMUSE_TAILNET_IP ("${trimmed}") is not a Tailscale tailnet address (100.64.0.0/10 or fd7a:115c:a1e0::/48). Never use 0.0.0.0, a LAN IP, or a public IP; use 'tailscale ip -4'.`;
+}
+
 /** Problems that stop the server from starting, with the fix for each. */
 export function configErrors(): string[] {
   const errors: string[] = [];
   if (!process.env.DATABASE_URL) errors.push("DATABASE_URL is not set. Point it at a Postgres database (docker compose sets this for you).");
   if (!openaiApiKey) errors.push("OPENAI_API_KEY is not set. Add your OpenAI API key to .env.");
+  const tailnetBindError = validateTailnetBindIp();
+  if (tailnetBindError) errors.push(tailnetBindError);
   return errors;
 }
 
@@ -137,15 +148,23 @@ export const hardtruthBaseUrl = process.env.AMUSE_HARDTRUTH_URL || undefined;
 /** Bearer API token for HardTruth v2 daemon (loaded via .env, matches host ~/.hardtruth/daemon_api.key). */
 export const hardtruthApiToken = process.env.AMUSE_HARDTRUTH_TOKEN || "";
 
+export function parseBooleanEnv(raw: string | undefined): boolean {
+  const v = raw?.trim().toLowerCase();
+  return v === "1" || v === "true";
+}
+
 /** Extra hostnames accepted by localOnlyGuard alongside loopback defaults (comma-separated in AMUSE_ALLOWED_HOSTS). */
 export function parseAllowedHosts(raw = process.env.AMUSE_ALLOWED_HOSTS): string[] {
   if (!raw) return [];
   return raw
     .split(",")
-    .map((h) => h.trim().toLowerCase().replace(/:\d+$/, ""))
-    .filter((h) => h.length > 0 && h !== "*" && !/[\s/]/.test(h));
+    .map((h) => normalizeHostHeader(h, { allowUnbracketedIpv6: true }))
+    .filter((h) => h.length > 0);
 }
 export const allowedHosts = parseAllowedHosts();
+
+/** Opt-in Tailscale tailnet host support (100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net); public Funnel requests stay blocked. */
+export const allowTailnet = parseBooleanEnv(process.env.AMUSE_ALLOW_TAILNET);
 
 export const DEFAULT_RUNTIME_NOTE =
   "Runtime: Running locally on your owner's computer (or in a local Docker container), NOT in a hosted cloud. Only .local mDNS hostnames fail inside Docker containers — use an IP address, host.docker.internal, or a private tailnet hostname instead.";

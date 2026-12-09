@@ -12,13 +12,20 @@ channel first. There is no guaranteed response time; track the latest release.
 Amuse is a personal agent for **one person on their own computer**. It has no accounts or login,
 so anyone who can reach its port controls the agent, its saved credentials and its memory.
 
-- It listens on `127.0.0.1` by default and warns at startup if `HOST` is set to anything else.
-  `docker-compose.yml` publishes the port on `127.0.0.1` only. Don't expose it on a network or the
-  internet.
-- It answers only requests addressed to `localhost`, and only accepts changes (POST, PUT, PATCH,
-  DELETE) from its own pages: requests from other origins, sandboxed frames (`Origin: null`),
-  cross-site fetches and HTML form posts are refused. This stops other websites you visit,
-  including DNS-rebinding tricks, from driving the agent.
+- It listens on `127.0.0.1` by default and warns at startup if `HOST` is set to a non-loopback,
+  non-tailnet address. `docker-compose.yml` publishes the port on `127.0.0.1` only. Don't expose it
+  on `0.0.0.0`, an untrusted LAN, or the public internet.
+- For private remote access over Tailscale, opt in with `AMUSE_ALLOW_TAILNET=1` (or enumerate exact
+  hosts in `AMUSE_ALLOWED_HOSTS`) and publish only on your tailnet via `tailscale serve` (never
+  `tailscale funnel`) or the opt-in `docker-compose.tailnet.yml` overlay bound to your Tailscale IP.
+  Anyone on the same tailnet who can reach that port controls the agent, so restrict access with
+  Tailscale ACLs on shared tailnets.
+- It answers only requests addressed to `localhost` (plus explicitly allowed or opt-in tailnet
+  hosts), unconditionally refuses requests forwarded from the public internet via Tailscale Funnel
+  (`Tailscale-Funnel-Request`) or arriving from public internet client IP addresses, and only
+  accepts changes (POST, PUT, PATCH, DELETE) from its own pages: requests from other origins,
+  sandboxed frames (`Origin: null`), cross-site fetches and HTML form posts are refused. This stops
+  other websites you visit, including DNS-rebinding tricks, from driving the agent.
 
 ## What the agent can and can't do
 

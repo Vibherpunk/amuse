@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
-import { allowedHosts } from "../lib/config";
+import { allowedHosts, allowTailnet } from "../lib/config";
+import { hasTailscaleFunnelHeader, isPublicClientIp, isSameOriginHost, isTailnetHost, normalizeHostHeader } from "../lib/tailnet";
 import type { AuthUser } from "../lib/types";
 
 /** Amuse runs on your own machine for one person, so every request acts as that owner. */
@@ -20,32 +21,40 @@ export function ownerMiddleware(req: Request, _res: Response, next: NextFunction
 }
 
 /**
- * Only answers requests addressed to localhost (plus any explicit AMUSE_ALLOWED_HOSTS),
- * and only accepts changes from Amuse's own pages, so other websites open in your browser
- * (including DNS-rebinding tricks and sandboxed frames) can't drive your agent.
+ * Only answers requests addressed to localhost (plus any explicit AMUSE_ALLOWED_HOSTS or opt-in
+ * Tailscale tailnet hosts via AMUSE_ALLOW_TAILNET), refuses public internet traffic (including
+ * Tailscale Funnel), and only accepts changes from Amuse's own pages, so other websites open in
+ * your browser (including DNS-rebinding tricks and sandboxed frames) can't drive your agent.
  */
 const DEFAULT_LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"] as const;
-const hostname = (host: string) => host.trim().toLowerCase().replace(/:\d+$/, "");
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-export function createLocalOnlyGuard(extraHosts: Iterable<string> = allowedHosts) {
+export function createLocalOnlyGuard(extraHosts: Iterable<string> = allowedHosts, options: { allowTailnet?: boolean } = { allowTailnet }) {
   const localHosts = new Set<string>(DEFAULT_LOCAL_HOSTS);
   for (const h of extraHosts) {
-    const clean = hostname(h);
-    if (clean && clean !== "*" && !/[\s/]/.test(clean)) localHosts.add(clean);
+    const clean = normalizeHostHeader(h, { allowUnbracketedIpv6: true });
+    if (clean) localHosts.add(clean);
   }
+  const tailnetEnabled = options.allowTailnet ?? allowTailnet;
   return function localOnlyGuardMiddleware(req: Request, res: Response, next: NextFunction) {
-    const host = req.headers.host ?? "";
-    if (!localHosts.has(hostname(host))) {
-      res.status(403).send("Amuse only accepts requests to localhost (or hosts listed in AMUSE_ALLOWED_HOSTS).");
+    if (hasTailscaleFunnelHeader(req.headers["tailscale-funnel-request"])) {
+      res.status(403).send("Amuse refuses requests from the public internet via Tailscale Funnel.");
+      return;
+    }
+    if (isPublicClientIp(req.socket?.remoteAddress)) {
+      res.status(403).send("Amuse refuses requests from public internet addresses.");
+      return;
+    }
+    const rawHost = req.headers.host ?? "";
+    const host = normalizeHostHeader(rawHost);
+    const hostAllowed = host !== "" && (localHosts.has(host) || (tailnetEnabled && isTailnetHost(host)));
+    if (!hostAllowed) {
+      res.status(403).send("Amuse only accepts requests to localhost (or hosts enabled via AMUSE_ALLOWED_HOSTS / AMUSE_ALLOW_TAILNET).");
       return;
     }
     const site = req.headers["sec-fetch-site"];
     const origin = req.headers.origin;
-    let sameOrigin = false;
-    try {
-      sameOrigin = !!origin && new URL(origin).host.toLowerCase() === host.toLowerCase();
-    } catch {}
+    const sameOrigin = !!origin && isSameOriginHost(origin, rawHost);
     if (origin && !sameOrigin) {
       // Includes "null", the origin of sandboxed frames and generated pages.
       res.status(403).json({ error: "Cross-origin requests are not allowed" });
