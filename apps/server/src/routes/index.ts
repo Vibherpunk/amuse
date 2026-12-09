@@ -5,6 +5,7 @@ import coreRouter from "./core";
 import contentRouter from "./content";
 import discoverRouter from "./discover";
 import docsRouter from "./docs";
+import workerRouter from "./worker";
 
 const router: IRouter = Router();
 
@@ -15,5 +16,6 @@ router.use(discoverRouter);
 router.use(coreRouter);
 router.use(contentRouter);
 router.use(docsRouter);
+router.use(workerRouter);
 
 export default router;

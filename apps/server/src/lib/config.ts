@@ -201,3 +201,20 @@ export function resolveRuntimeNote(raw = process.env.AMUSE_RUNTIME_NOTE): string
   return trimmed ? trimmed : DEFAULT_RUNTIME_NOTE;
 }
 export const runtimeNote = resolveRuntimeNote();
+
+/** Optional external WebRTC voice bridge base URL (e.g. http://127.0.0.1:8917). */
+export function parseVoiceBridgeUrl(raw = process.env.AMUSE_VOICE_BRIDGE_URL): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    return parsed.toString().replace(/\/+$/, "");
+  } catch {
+    return undefined;
+  }
+}
+export const voiceBridgeUrl = parseVoiceBridgeUrl();
+
+/** Optional bearer token protecting POST /api/worker/v1/chat/completions (AMUSE_WORKER_TOKEN). */
+export const workerToken = process.env.AMUSE_WORKER_TOKEN?.trim() || undefined;
