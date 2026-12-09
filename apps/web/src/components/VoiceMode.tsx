@@ -77,6 +77,7 @@ export function VoiceMode({
   const sampleRateRef = useRef(24000);
   const ttsStreamDoneRef = useRef(true);
   const bargeInFramesRef = useRef(0);
+  const bargeInPendingRef = useRef(false);
   const vadStateRef = useRef<{ spoke: boolean; lastLoud: number; startedAt: number }>({
     spoke: false,
     lastLoud: 0,
@@ -106,10 +107,13 @@ export function VoiceMode({
     ttsStreamDoneRef.current = true;
     if ("speechSynthesis" in window) speechSynthesis.cancel();
     if (wsRef.current?.readyState === WebSocket.OPEN) {
+      bargeInPendingRef.current = true;
       wsRef.current.send(JSON.stringify({ type: "barge_in" }));
     }
     setLevel(0);
     if (!mutedRef.current && active.current && phaseRef.current !== "listening") {
+      go("listening");
+      setHint("Go ahead, I'm listening.");
       void listenLoop();
     }
   };
@@ -326,6 +330,7 @@ export function VoiceMode({
         ws.onmessage = async (ev) => {
           if (!active.current) return;
           if (ev.data instanceof ArrayBuffer) {
+            if (bargeInPendingRef.current) return;
             if (phaseRef.current !== "speaking") go("speaking");
             ttsStreamDoneRef.current = false;
             audioEngineRef.current?.pushPcm16(ev.data, sampleRateRef.current);
@@ -335,6 +340,10 @@ export function VoiceMode({
           try {
             msg = JSON.parse(String(ev.data));
           } catch {
+            return;
+          }
+          if (msg.type === "barge_in_ack") {
+            bargeInPendingRef.current = false;
             return;
           }
           if (msg.type === "ready") {
@@ -355,14 +364,17 @@ export function VoiceMode({
               go("thinking");
             }
           } else if (msg.type === "text_delta") {
-            setReply((prev) => cleanForSpeech(prev + (msg.delta ?? "")));
+            if (!bargeInPendingRef.current) setReply((prev) => cleanForSpeech(prev + (msg.delta ?? "")));
           } else if (msg.type === "tts_start") {
+            if (bargeInPendingRef.current) return;
             sampleRateRef.current = Number(msg.sampleRate) || 24000;
             ttsStreamDoneRef.current = false;
             go("preparing");
           } else if (msg.type === "tts_end") {
+            if (bargeInPendingRef.current) return;
             ttsStreamDoneRef.current = true;
           } else if (msg.type === "turn_done") {
+            if (bargeInPendingRef.current) return;
             if (msg.text) {
               const clean = cleanForSpeech(msg.text);
               setReply(clean);
