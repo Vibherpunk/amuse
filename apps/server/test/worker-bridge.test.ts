@@ -74,7 +74,7 @@ describe("POST /api/worker/v1/chat/completions", () => {
   async function startTestApp(opts: {
     token?: string;
     startRunResult?: { id: number } | null;
-    runStatus?: "done" | "failed" | "stopped" | "hang";
+    runStatus?: "done" | "error" | "failed" | "stopped" | "hang";
     runError?: string;
     summaryText?: string;
   }) {
@@ -231,7 +231,7 @@ describe("POST /api/worker/v1/chat/completions", () => {
     });
     expect(r409.status).toBe(409);
 
-    const failed = await startTestApp({ token: "t", runStatus: "failed", runError: "tool crashed" });
+    const failed = await startTestApp({ token: "t", runStatus: "error", runError: "tool crashed" });
     const r502 = await fetch(`${failed.baseUrl}/api/worker/v1/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer t" },

@@ -133,7 +133,7 @@ export function createWorkerRouter(deps: WorkerRouterDeps = {}): IRouter {
       if (settled || ev?.type !== "run") return;
       const run = ev.run as { id?: number; status?: string; error?: string | null } | undefined;
       if (!run || targetRunId === null || run.id !== targetRunId) return;
-      if (run.status === "done" || run.status === "failed" || run.status === "stopped") {
+      if (run.status === "done" || run.status === "error" || run.status === "failed" || run.status === "stopped") {
         settled = true;
         unsub();
         resolveWait({ status: run.status, error: run.error });
@@ -172,7 +172,7 @@ export function createWorkerRouter(deps: WorkerRouterDeps = {}): IRouter {
         res.status(504).json({ error: "Worker run timed out", runId: run.id, chatId });
         return;
       }
-      if (outcome.status === "failed") {
+      if (outcome.status === "error" || outcome.status === "failed") {
         res.status(502).json({ error: outcome.error || "Worker run failed", runId: run.id, chatId });
         return;
       }
