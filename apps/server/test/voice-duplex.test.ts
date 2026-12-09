@@ -341,4 +341,101 @@ describe("full-duplex /api/voice/ws WebSocket transport and barge-in", () => {
     await vi.waitFor(() => expect(holdResultFn).toHaveBeenCalledWith("owner-disconnect", 1, "s-disconnect", 555, "Flight booked for Tuesday."));
     expect(onLive).not.toHaveBeenCalled();
   });
+
+  it("supports opt-in noTts on start and text_turn, per-turn overrides, and barge-in cancellation", async () => {
+    const synthSpy = vi.fn();
+    const mockProvider: SpeechProvider = {
+      protocol: "vibherpunk-mlx",
+      async transcribe() {
+        return "";
+      },
+      async synthesizeWav() {
+        return Buffer.alloc(44);
+      },
+      async *synthesizePcmStream(text) {
+        synthSpy(text);
+        yield makePcm([900, -900]);
+      },
+      async warm() {},
+    };
+
+    const chatFn = vi.fn().mockImplementation(async (args: { maxTokens?: number; onText?: (d: string) => void; signal?: { stopped: boolean } }) => {
+      if (args.maxTokens === 1) return { text: "ok", toolCalls: [], tokensIn: 1, tokensOut: 1, reasoning: [] };
+      const lastMsg = String((args as any).messages?.at(-1)?.content ?? "");
+      if (lastMsg === "Hold for barge-in") {
+        args.onText?.("First clause. ");
+        await new Promise<void>((resolve) => {
+          const iv = setInterval(() => {
+            if (args.signal?.stopped) {
+              clearInterval(iv);
+              resolve();
+            }
+          }, 10);
+          setTimeout(() => {
+            clearInterval(iv);
+            resolve();
+          }, 500);
+        });
+        return { text: "First clause. Second clause.", toolCalls: [], tokensIn: 5, tokensOut: 6, reasoning: [] };
+      }
+      args.onText?.("Hello ");
+      args.onText?.("from Tier 1.");
+      return { text: "Hello from Tier 1.", toolCalls: [], tokensIn: 5, tokensOut: 4, reasoning: [] };
+    });
+
+    const server = http.createServer();
+    attachVoiceWebSocket(server, {
+      speechProvider: mockProvider,
+      voiceLaneDeps: {
+        buildSnapshotFn: async () => "Assistant: Pip",
+        chatFn: chatFn as any,
+      },
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    servers.push(server);
+    const { port } = server.address() as { port: number };
+
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/voice/ws`, { origin: `http://127.0.0.1:${port}` });
+    await new Promise<void>((r) => ws.on("open", () => r()));
+
+    const receivedJson: any[] = [];
+    let binaryFrames = 0;
+    ws.on("message", (data, isBinary) => {
+      if (isBinary) binaryFrames += 1;
+      else receivedJson.push(JSON.parse(String(data)));
+    });
+
+    // 1. Session-level noTts: true skips server TTS while streaming text_delta + turn_done
+    ws.send(JSON.stringify({ type: "start", chatId: 1, voice: "alloy", noTts: true }));
+    await vi.waitFor(() => expect(receivedJson.some((m) => m.type === "ready" && m.noTts === true)).toBe(true));
+
+    ws.send(JSON.stringify({ type: "text_turn", text: "Hi there" }));
+    await vi.waitFor(() => expect(receivedJson.some((m) => m.type === "turn_done" && m.text === "Hello from Tier 1.")).toBe(true));
+
+    const deltas = receivedJson.filter((m) => m.type === "text_delta").map((m) => m.delta);
+    expect(deltas).toEqual(["Hello ", "from Tier 1."]);
+    expect(receivedJson.some((m) => m.type === "tts_start" || m.type === "tts_end")).toBe(false);
+    expect(binaryFrames).toBe(0);
+    expect(synthSpy).not.toHaveBeenCalled();
+
+    // 2. Per-turn noTts: false overrides session noTts: true and emits TTS PCM
+    receivedJson.length = 0;
+    ws.send(JSON.stringify({ type: "text_turn", text: "Speak this one", noTts: false }));
+    await vi.waitFor(() => expect(receivedJson.some((m) => m.type === "turn_done")).toBe(true));
+    expect(receivedJson.some((m) => m.type === "tts_start")).toBe(true);
+    expect(receivedJson.some((m) => m.type === "tts_end")).toBe(true);
+    expect(binaryFrames).toBe(1);
+    expect(synthSpy).toHaveBeenCalledTimes(1);
+
+    // 3. barge_in during noTts: true text_turn cancels Tier 1 and suppresses turn_done
+    receivedJson.length = 0;
+    ws.send(JSON.stringify({ type: "text_turn", text: "Hold for barge-in", noTts: true }));
+    await vi.waitFor(() => expect(receivedJson.some((m) => m.type === "text_delta" && m.delta === "First clause. ")).toBe(true));
+    ws.send(JSON.stringify({ type: "barge_in" }));
+    await vi.waitFor(() => expect(receivedJson.some((m) => m.type === "barge_in_ack")).toBe(true));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(receivedJson.some((m) => m.type === "turn_done")).toBe(false);
+
+    ws.close();
+  });
 });
