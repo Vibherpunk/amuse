@@ -592,10 +592,15 @@ await step("F25", "Voice mode with animated avatar", async () => {
   const me = (await api("/me")).json;
   const before = (await api("/chats/" + me.mainChatId + "/messages")).json.messages.length;
   const calls = [];
+  let wsConnected = false;
   const onResp = (r) => {
     if (/\/api\/voice\/(transcribe|speak)/.test(r.url())) calls.push(r.url().split("/api/")[1] + ":" + r.status());
   };
+  const onWs = (ws) => {
+    if (ws.url().includes("/api/voice/ws")) wsConnected = true;
+  };
   page.on("response", onResp);
+  page.on("websocket", onWs);
   // Real browser sound policy (no autoplay override): audio must be unlocked by the Call tap itself.
   // Real recorded audio exercises the server speech path (headless Chrome has no on-device recogniser).
   await page.evaluate(() => {
@@ -629,13 +634,14 @@ await step("F25", "Voice mode with animated avatar", async () => {
   if (!(stats.chunksPlayed > 0 && stats.secondsPlayed > 0.3 && stats.peakOut > 3)) throw new Error("no audible reply played: " + JSON.stringify(stats));
   for (const p of ["listening", "transcribing", "thinking", "speaking"]) if (!phases.includes(p)) throw new Error("call never showed '" + p + "': " + phases);
   page.off("response", onResp);
+  page.off("websocket", onWs);
   const added = (await api("/chats/" + me.mainChatId + "/messages")).json.messages.slice(before);
   const heard = added.find((m) => m.role === "user")?.content ?? "";
   if (!/(two|2) ?(plus|\+) ?(two|2)/i.test(heard)) throw new Error("speech not transcribed correctly: " + heard);
   if (!/four|\b4\b/i.test(spoken)) throw new Error("voice reply wrong: " + spoken.slice(0, 120));
-  if (!calls.some((c) => c === "voice/transcribe:200") || !calls.some((c) => c === "voice/speak:200"))
-    throw new Error("server speech not used: " + calls.join(","));
-  return { heard, spoken: spoken.slice(0, 120), calls, phases, audio: stats };
+  if (!wsConnected && (!calls.some((c) => c === "voice/transcribe:200") || !calls.some((c) => c === "voice/speak:200")))
+    throw new Error("server speech /api/voice/ws not used: " + calls.join(","));
+  return { heard, spoken: spoken.slice(0, 120), wsConnected, calls, phases, audio: stats };
 });
 
 // F28 usage

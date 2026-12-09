@@ -37,7 +37,7 @@ const inFrame = (() => {
   }
 })();
 
-/** Hands-free full-duplex voice call over /api/voice/ws with AudioWorklet RMS metering, GainNode, wake lock, and server barge-in. */
+/** Hands-free full-duplex voice call over /api/voice/ws with continuous open-mic VAD barge-in, AudioWorklet RMS metering, GainNode, and wake lock. */
 export function VoiceMode({
   open,
   onClose,
@@ -68,6 +68,8 @@ export function VoiceMode({
   const engineRef = useRef(voiceEngine());
   const wsRef = useRef<WebSocket | null>(null);
   const audioEngineRef = useRef<DuplexAudioEngine | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const detachMicRef = useRef<(() => void) | null>(null);
   const stopper = useRef<{ stop?: () => void }>({});
   const playbackStop = useRef<{ stopped: boolean }>({ stopped: false });
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
@@ -75,6 +77,11 @@ export function VoiceMode({
   const sampleRateRef = useRef(24000);
   const ttsStreamDoneRef = useRef(true);
   const bargeInFramesRef = useRef(0);
+  const vadStateRef = useRef<{ spoke: boolean; lastLoud: number; startedAt: number }>({
+    spoke: false,
+    lastLoud: 0,
+    startedAt: 0,
+  });
 
   const go = (p: Phase) => ((phaseRef.current = p), setPhase(p));
 
@@ -83,6 +90,14 @@ export function VoiceMode({
     go("error");
     setHint(msg);
     setFrameFix(fixInTab && inFrame);
+  };
+
+  const closeMic = () => {
+    stopper.current.stop?.();
+    detachMicRef.current?.();
+    detachMicRef.current = null;
+    micStreamRef.current?.getTracks().forEach((t) => t.stop());
+    micStreamRef.current = null;
   };
 
   const triggerBargeIn = () => {
@@ -94,10 +109,62 @@ export function VoiceMode({
       wsRef.current.send(JSON.stringify({ type: "barge_in" }));
     }
     setLevel(0);
-    if (!mutedRef.current && active.current) {
-      go("listening");
-      setHint("Go ahead, I'm listening.");
+    if (!mutedRef.current && active.current && phaseRef.current !== "listening") {
+      void listenLoop();
     }
+  };
+
+  const ensureOpenMic = async (): Promise<MediaStream | null> => {
+    if (micStreamRef.current && micStreamRef.current.getTracks().some((t) => t.readyState === "live")) {
+      return micStreamRef.current;
+    }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e: any) {
+      if (e?.name === "NotFoundError") fail("No microphone found. Plug one in and try again.");
+      else
+        fail(
+          inFrame
+            ? "This preview window isn't allowed to use your microphone. Open Amuse in its own tab to call."
+            : "Amuse can't use your microphone. Allow microphone access for this site, then try again.",
+          true,
+        );
+      return null;
+    }
+    if (!active.current || mutedRef.current) {
+      stream.getTracks().forEach((t) => t.stop());
+      return null;
+    }
+    micStreamRef.current = stream;
+    if (audioEngineRef.current && !detachMicRef.current) {
+      detachMicRef.current = await audioEngineRef.current.attachMic(stream, (rms) => {
+        if (!active.current || mutedRef.current) return;
+        const curPhase = phaseRef.current;
+        if (curPhase === "listening") {
+          setLevel(rms);
+          if (rms > 0.14) {
+            vadStateRef.current.lastLoud = Date.now();
+            if (!vadStateRef.current.spoke) setHint("I'm hearing you…");
+            vadStateRef.current.spoke = true;
+          }
+          if (vadStateRef.current.spoke && Date.now() - vadStateRef.current.lastLoud > 750) stopper.current.stop?.();
+          if (!vadStateRef.current.spoke && Date.now() - vadStateRef.current.startedAt > 15000) stopper.current.stop?.();
+        } else if (curPhase === "speaking" || curPhase === "preparing") {
+          // Open-mic VAD barge-in: 3 consecutive active frames (~150 ms) cancel TTS and active Tier 1 turn.
+          if (rms > 0.14) {
+            bargeInFramesRef.current += 1;
+            if (bargeInFramesRef.current >= 3) {
+              bargeInFramesRef.current = 0;
+              triggerBargeIn();
+            }
+          } else {
+            bargeInFramesRef.current = 0;
+          }
+        }
+      });
+    }
+    return stream;
   };
 
   const retry = (startedAt: number, why = "I didn't catch that. Go ahead…") => {
@@ -140,56 +207,22 @@ export function VoiceMode({
       return;
     }
 
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    } catch (e: any) {
-      if (e?.name === "NotFoundError") return fail("No microphone found. Plug one in and try again.");
-      return fail(
-        inFrame
-          ? "This preview window isn't allowed to use your microphone. Open Amuse in its own tab to call."
-          : "Amuse can't use your microphone. Allow microphone access for this site, then try again.",
-        true,
-      );
-    }
-    if (!active.current || mutedRef.current) {
-      stream.getTracks().forEach((t) => t.stop());
-      return mutedRef.current ? go("muted") : undefined;
+    const stream = await ensureOpenMic();
+    if (!stream || !active.current || mutedRef.current) {
+      if (mutedRef.current) go("muted");
+      return;
     }
 
     setHint("Go ahead, I'm listening.");
-    let lastLoud = Date.now();
-    let spoke = false;
+    vadStateRef.current = { spoke: false, lastLoud: Date.now(), startedAt: Date.now() };
+    bargeInFramesRef.current = 0;
 
-    const detachMic = audioEngineRef.current
-      ? await audioEngineRef.current.attachMic(stream, (rms) => {
-          if (phaseRef.current === "listening") setLevel(rms);
-          if (rms > 0.14) {
-            lastLoud = Date.now();
-            if (!spoke) setHint("I'm hearing you…");
-            spoke = true;
-            if (phaseRef.current === "speaking" || phaseRef.current === "preparing") {
-              bargeInFramesRef.current += 1;
-              if (bargeInFramesRef.current >= 3) {
-                bargeInFramesRef.current = 0;
-                triggerBargeIn();
-              }
-            }
-          } else {
-            bargeInFramesRef.current = 0;
-          }
-          if (spoke && Date.now() - lastLoud > 750) stopper.current.stop?.();
-          if (!spoke && Date.now() - startedAt > 15000) stopper.current.stop?.();
-        })
-      : () => {};
-
+    // Record the utterance from the continuously open MediaStream without closing the stream afterward.
     const r = await recordToBase64(stream, 30000, stopper.current);
-    detachMic();
     setLevel(0);
-    stream.getTracks().forEach((t) => t.stop());
 
     if (!active.current || mutedRef.current) return mutedRef.current ? go("muted") : undefined;
-    if (!spoke) return retry(Date.now(), "I didn't hear anything. Talk whenever you're ready.");
+    if (!vadStateRef.current.spoke) return retry(Date.now(), "I didn't hear anything. Talk whenever you're ready.");
 
     chime("heard");
     go("transcribing");
@@ -214,7 +247,6 @@ export function VoiceMode({
 
   const interrupt = () => {
     triggerBargeIn();
-    void listenLoop();
   };
 
   const toggleMute = () => {
@@ -222,7 +254,7 @@ export function VoiceMode({
     mutedRef.current = next;
     setMuted(next);
     if (next) {
-      stopper.current.stop?.();
+      closeMic();
       triggerBargeIn();
       go("muted");
     } else if (active.current) {
@@ -309,7 +341,9 @@ export function VoiceMode({
             sampleRateRef.current = Number(msg.sampleRate) || 24000;
             if (Array.isArray(msg.heldResults) && msg.heldResults.length > 0) {
               const latest = msg.heldResults[msg.heldResults.length - 1];
-              setReply(latest.summary ?? "");
+              const clean = cleanForSpeech(latest.summary ?? "");
+              setReply(clean);
+              if (clean) ((window as any).__amuseSpoken ??= []).push(clean);
             }
             void listenLoop();
           } else if (msg.type === "transcript") {
@@ -329,14 +363,20 @@ export function VoiceMode({
           } else if (msg.type === "tts_end") {
             ttsStreamDoneRef.current = true;
           } else if (msg.type === "turn_done") {
-            if (msg.text) setReply(cleanForSpeech(msg.text));
+            if (msg.text) {
+              const clean = cleanForSpeech(msg.text);
+              setReply(clean);
+              if (clean) ((window as any).__amuseSpoken ??= []).push(clean);
+            }
             if (ttsStreamDoneRef.current && phaseRef.current !== "speaking" && !mutedRef.current) {
               void listenLoop();
             }
           } else if (msg.type === "background_result") {
-            setReply(cleanForSpeech(msg.summary ?? ""));
+            const clean = cleanForSpeech(msg.summary ?? "");
+            setReply(clean);
+            if (clean) ((window as any).__amuseSpoken ??= []).push(clean);
             if (engineRef.current === "device") {
-              await speakSentences(cleanForSpeech(msg.summary ?? ""), {
+              await speakSentences(clean, {
                 stop: playbackStop.current,
                 onStart: () => active.current && go("speaking"),
                 onLevel: setLevel,
@@ -364,7 +404,7 @@ export function VoiceMode({
       document.removeEventListener("visibilitychange", onVisibility);
       void wakeLockRef.current?.release().catch(() => undefined);
       wakeLockRef.current = null;
-      stopper.current.stop?.();
+      closeMic();
       playbackStop.current.stopped = true;
       wsRef.current?.close();
       wsRef.current = null;

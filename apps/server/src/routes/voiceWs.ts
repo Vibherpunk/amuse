@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
+import { db, messagesTable } from "@amuse/db";
 import { allowedHosts, speechSampleRate } from "../lib/config";
 import { logger } from "../lib/logger";
 import { getSpeechProvider } from "../lib/speechProvider";
@@ -82,7 +83,6 @@ export function attachVoiceWebSocket(
     let activeTurnSignal: { stopped: boolean } | null = null;
     let activeTtsAbort: AbortController | null = null;
     let audioBuffers: Buffer[] = [];
-    const watchers: Array<() => void> = [];
 
     const sendJson = (payload: Record<string, unknown>) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
@@ -124,10 +124,10 @@ export function attachVoiceWebSocket(
         if (signal.stopped || turnCounter !== myTurn) return;
 
         if (res.dispatchedRunId) {
-          const stopWatch = watchTier2Run(session, res.dispatchedRunId, (summary) => {
+          // Leave watcher subscribed across WS disconnect so watchTier2Run persists to voice_held_results.
+          watchTier2Run(session, res.dispatchedRunId, (summary) => {
             sendJson({ type: "background_result", runId: res.dispatchedRunId, summary });
           });
-          watchers.push(stopWatch);
         }
 
         if (res.text) {
@@ -150,6 +150,12 @@ export function attachVoiceWebSocket(
         }
 
         if (!signal.stopped && turnCounter === myTurn) {
+          try {
+            await db.insert(messagesTable).values([
+              { userId: session.userId, chatId: session.chatId, role: "user", content: userText, parts: [] },
+              { userId: session.userId, chatId: session.chatId, role: "assistant", content: res.text, parts: [] },
+            ]);
+          } catch {}
           sendJson({
             type: "turn_done",
             turnId: myTurn,
@@ -245,11 +251,6 @@ export function attachVoiceWebSocket(
     ws.on("close", () => {
       cancelActiveTurn();
       if (session) session.connected = false;
-      for (const stop of watchers) {
-        try {
-          stop();
-        } catch {}
-      }
     });
   });
 

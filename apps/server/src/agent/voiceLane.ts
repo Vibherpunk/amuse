@@ -72,6 +72,8 @@ export interface VoiceLaneDeps {
   chatFn?: typeof chat;
   startRunFn?: typeof startRun;
   buildSnapshotFn?: typeof buildVoiceMemorySnapshot;
+  holdResultFn?: typeof holdVoiceResult;
+  fetchLatestSummaryFn?: (chatId: number, runId: number) => Promise<string | null>;
 }
 
 export interface Tier1TurnResult {
@@ -268,7 +270,7 @@ export async function runTier1VoiceTurn(
           maxTokens: 320,
           messages: localMsgs,
           tools: openAITools,
-          onText: step === 0 ? opts.onDelta : opts.onDelta,
+          onText: opts.onDelta,
           signal: opts.signal,
         });
 
@@ -404,28 +406,42 @@ export async function drainHeldVoiceResults(userId: string) {
 }
 
 /** Watch a Tier 2 background run; deliver live if connected, else persist to voice_held_results. */
-export function watchTier2Run(session: VoiceSessionState, runId: number, onLiveResult: (summary: string) => void): () => void {
+export function watchTier2Run(session: VoiceSessionState, runId: number, onLiveResult: (summary: string) => void, deps: VoiceLaneDeps = {}): () => void {
   let settled = false;
+  const holdFn = deps.holdResultFn ?? holdVoiceResult;
+  const fetchSummaryFn =
+    deps.fetchLatestSummaryFn ??
+    (async (chatId: number, rId: number) => {
+      try {
+        const [latestMsg] = await db
+          .select({ content: messagesTable.content })
+          .from(messagesTable)
+          .where(and(eq(messagesTable.chatId, chatId), eq(messagesTable.runId, rId), eq(messagesTable.role, "assistant")))
+          .orderBy(desc(messagesTable.id))
+          .limit(1);
+        return latestMsg?.content?.trim() ?? null;
+      } catch {
+        return null;
+      }
+    });
   const unsub = subscribe(session.userId, async (ev) => {
     if (settled) return;
     const run = ev?.type === "run" ? (ev.run as { id?: number; status?: string; error?: string | null } | undefined) : undefined;
     if (run && run.id === runId && (run.status === "done" || run.status === "failed")) {
       settled = true;
       unsub();
-      const [latestMsg] = await db
-        .select({ content: messagesTable.content })
-        .from(messagesTable)
-        .where(and(eq(messagesTable.chatId, session.chatId), eq(messagesTable.runId, runId), eq(messagesTable.role, "assistant")))
-        .orderBy(desc(messagesTable.id))
-        .limit(1);
-      const summary =
-        latestMsg?.content?.trim() || (run.status === "done" ? "Your background task finished." : `Background task failed: ${run.error ?? "unknown error"}`);
-      if (session.connected) {
-        onLiveResult(summary);
-      } else {
-        await holdVoiceResult(session.userId, session.chatId, session.sessionId, runId, summary);
+      try {
+        const fetched = await fetchSummaryFn(session.chatId, runId);
+        const summary = fetched || (run.status === "done" ? "Your background task finished." : `Background task failed: ${run.error ?? "unknown error"}`);
+        if (session.connected) {
+          onLiveResult(summary);
+        } else {
+          await holdFn(session.userId, session.chatId, session.sessionId, runId, summary);
+        }
+        publish(session.userId, { type: "voice_background_settled", runId, held: !session.connected });
+      } catch (err) {
+        logger.warn({ err, runId }, "watchTier2Run settlement failed");
       }
-      publish(session.userId, { type: "voice_background_settled", runId, held: !session.connected });
     }
   });
   return () => {

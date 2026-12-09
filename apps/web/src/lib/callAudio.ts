@@ -268,6 +268,11 @@ async function ensureWorklets(c: AudioContext) {
 export async function createDuplexAudioEngine(opts: { onPlaybackRms: (rms: number, queuedSamples: number) => void }): Promise<DuplexAudioEngine> {
   const c = callAudio();
   await c.resume().catch(() => undefined);
+  const stats = voiceStats();
+  stats.ctxState = c.state;
+  stats.blocked = c.state !== "running";
+  stats.engine = "duplex-worklet";
+  const t0 = performance.now();
   const gainNode = c.createGain();
   gainNode.gain.value = 1;
   gainNode.connect(c.destination);
@@ -311,6 +316,9 @@ export async function createDuplexAudioEngine(opts: { onPlaybackRms: (rms: numbe
     pushPcm16(pcmBytes: ArrayBuffer, srcSampleRate = 24000) {
       const view = new Int16Array(pcmBytes, 0, Math.floor(pcmBytes.byteLength / 2));
       if (view.length === 0) return;
+      stats.chunksPlayed += 1;
+      stats.secondsPlayed += view.length / srcSampleRate;
+      if (stats.firstAudioMs == null) stats.firstAudioMs = Math.round(performance.now() - t0);
       const f32 = new Float32Array(view.length);
       for (let i = 0; i < view.length; i++) f32[i] = view[i]! / 32768;
 

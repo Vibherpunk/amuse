@@ -314,4 +314,31 @@ describe("full-duplex /api/voice/ws WebSocket transport and barge-in", () => {
 
     ws.close();
   });
+
+  it("keeps watchTier2Run subscribed across WS disconnect so held results persist", async () => {
+    const { publish } = await import("../src/agent/bus");
+    const { watchTier2Run } = await import("../src/agent/voiceLane");
+    const session: VoiceSessionState = {
+      sessionId: "s-disconnect",
+      userId: "owner-disconnect",
+      chatId: 1,
+      snapshot: "Assistant: Pip",
+      systemPrompt: buildTier1SystemPrompt("Assistant: Pip"),
+      history: [],
+      connected: true,
+      prewarmed: true,
+    };
+    const onLive = vi.fn();
+    const holdResultFn = vi.fn().mockResolvedValue({ id: 1 });
+    watchTier2Run(session, 555, onLive, {
+      fetchLatestSummaryFn: async () => "Flight booked for Tuesday.",
+      holdResultFn: holdResultFn as any,
+    });
+    // Simulate WS disconnect before Tier 2 settles
+    session.connected = false;
+    // Publish run completion; watchTier2Run must remain active and call holdResultFn (not onLive)
+    publish("owner-disconnect", { type: "run", run: { id: 555, status: "done" } });
+    await vi.waitFor(() => expect(holdResultFn).toHaveBeenCalledWith("owner-disconnect", 1, "s-disconnect", 555, "Flight booked for Tuesday."));
+    expect(onLive).not.toHaveBeenCalled();
+  });
 });
