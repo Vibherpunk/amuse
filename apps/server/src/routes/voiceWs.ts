@@ -43,9 +43,9 @@ export function isAllowedWsUpgrade(req: IncomingMessage, extraHosts: Iterable<st
 }
 
 type ClientMsg =
-  | { type: "start"; chatId?: number; voice?: string }
+  | { type: "start"; chatId?: number; voice?: string; noTts?: boolean }
   | { type: "utterance_end"; audio?: string; mime?: string; voice?: string }
-  | { type: "text_turn"; text: string; voice?: string }
+  | { type: "text_turn"; text: string; voice?: string; noTts?: boolean }
   | { type: "barge_in" }
   | { type: "ping" };
 
@@ -79,6 +79,7 @@ export function attachVoiceWebSocket(
     const sessionId = crypto.randomUUID();
     let session: VoiceSessionState | null = null;
     let voiceName = "alloy";
+    let sessionNoTts = false;
     let turnCounter = 0;
     let activeTurnSignal: { stopped: boolean } | null = null;
     let activeTtsAbort: AbortController | null = null;
@@ -97,7 +98,7 @@ export function attachVoiceWebSocket(
       turnCounter += 1;
     };
 
-    const runTurnFromText = async (userText: string, voice: string) => {
+    const runTurnFromText = async (userText: string, voice: string, noTts = sessionNoTts) => {
       if (!session) return;
       cancelActiveTurn();
       const myTurn = turnCounter;
@@ -105,8 +106,6 @@ export function attachVoiceWebSocket(
       const ttsAbort = new AbortController();
       activeTurnSignal = signal;
       activeTtsAbort = ttsAbort;
-
-      const provider = opts.speechProvider ?? getSpeechProvider();
 
       try {
         const res = await runTier1VoiceTurn(
@@ -130,7 +129,8 @@ export function attachVoiceWebSocket(
           });
         }
 
-        if (res.text) {
+        if (res.text && !noTts) {
+          const provider = opts.speechProvider ?? getSpeechProvider();
           sendJson({ type: "tts_start", turnId: myTurn, sampleRate: speechSampleRate });
           try {
             for await (const pcmChunk of provider.synthesizePcmStream(res.text, { voice, signal: ttsAbort.signal })) {
@@ -204,6 +204,7 @@ export function attachVoiceWebSocket(
       if (msg.type === "start") {
         const chatId = Number(msg.chatId) || 1;
         voiceName = msg.voice || "alloy";
+        sessionNoTts = msg.noTts === true;
         session = await createVoiceSession(OWNER_ID, chatId, sessionId, opts.voiceLaneDeps);
         void prewarmVoiceSession(session, opts.voiceLaneDeps);
         const heldResults = await drainHeldVoiceResults(OWNER_ID).catch(() => []);
@@ -211,6 +212,7 @@ export function attachVoiceWebSocket(
           type: "ready",
           sessionId,
           sampleRate: speechSampleRate,
+          noTts: sessionNoTts,
           heldResults: heldResults.map((h) => ({ id: h.id, runId: h.runId, summary: h.summary })),
         });
         return;
@@ -223,7 +225,8 @@ export function attachVoiceWebSocket(
       if (msg.type === "text_turn") {
         const text = String(msg.text ?? "").trim();
         if (!text) return;
-        await runTurnFromText(text, msg.voice || voiceName);
+        const turnNoTts = typeof msg.noTts === "boolean" ? msg.noTts : sessionNoTts;
+        await runTurnFromText(text, msg.voice || voiceName, turnNoTts);
         return;
       }
 
