@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, Mic, MicOff, PhoneOff, Hand } from "lucide-react";
 import { post } from "../lib/api";
-import { useEvent } from "../lib/events";
 import { AgentAvatar } from "./Creature";
 import { recordToBase64 } from "./Composer";
 import { capabilities, deviceSpeechSupported, recognizeOnce, speakOnDevice, speakSentences, voiceEngine } from "../lib/speech";
-import { callAudio, chime, speakChunks, voiceStats } from "../lib/callAudio";
+import { callAudio, chime, createDuplexAudioEngine, voiceStats, type DuplexAudioEngine } from "../lib/callAudio";
 
 type Phase = "connecting" | "listening" | "transcribing" | "thinking" | "preparing" | "speaking" | "muted" | "error";
 
@@ -38,7 +37,7 @@ const inFrame = (() => {
   }
 })();
 
-/** Hands-free voice call: listen → transcribe → agent → speak, then listen again. */
+/** Hands-free full-duplex voice call over /api/voice/ws with AudioWorklet RMS metering, GainNode, wake lock, and server barge-in. */
 export function VoiceMode({
   open,
   onClose,
@@ -62,20 +61,21 @@ export function VoiceMode({
   const [muted, setMuted] = useState(false);
   const [frameFix, setFrameFix] = useState(false);
   const [status, setStatus] = useState("");
-  const pendingMsg = useRef<number | null>(null);
+
   const active = useRef(false);
   const mutedRef = useRef(false);
-  const stopper = useRef<{ stop?: () => void }>({});
-  const playback = useRef<{ stopped: boolean; current?: AudioBufferSourceNode }>({ stopped: false });
-  const streamBuf = useRef("");
-  const streamRaw = useRef("");
-  const streamUsed = useRef(false);
-  const streamDone = useRef(false);
-  const streamPlaying = useRef(false);
-  const streamQueue = useRef<Promise<ArrayBuffer | null>[]>([]);
-  const emptyStreak = useRef(0);
   const phaseRef = useRef<Phase>("connecting");
   const engineRef = useRef(voiceEngine());
+  const wsRef = useRef<WebSocket | null>(null);
+  const audioEngineRef = useRef<DuplexAudioEngine | null>(null);
+  const stopper = useRef<{ stop?: () => void }>({});
+  const playbackStop = useRef<{ stopped: boolean }>({ stopped: false });
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const emptyStreak = useRef(0);
+  const sampleRateRef = useRef(24000);
+  const ttsStreamDoneRef = useRef(true);
+  const bargeInFramesRef = useRef(0);
+
   const go = (p: Phase) => ((phaseRef.current = p), setPhase(p));
 
   const fail = (msg: string, fixInTab = false) => {
@@ -85,89 +85,61 @@ export function VoiceMode({
     setFrameFix(fixInTab && inFrame);
   };
 
-  const sendUtterance = async (text: string) => {
-    emptyStreak.current = 0;
-    streamBuf.current = "";
-    streamRaw.current = "";
-    streamUsed.current = false;
-    streamDone.current = false;
-    streamPlaying.current = false;
-    streamQueue.current = [];
-    setYou(text);
-    setReply("");
-    setStatus("");
-    go("thinking");
-    const res = await post(`/chats/${chatId}/messages`, { content: text, voice: true });
-    if (res.started === false && !res.steered) {
-      pendingMsg.current = null;
-      setReply("I've hit today's usage limit, so I'll pause here.");
-      await speak("I've hit today's usage limit, so I'll pause here.");
-      return;
+  const triggerBargeIn = () => {
+    audioEngineRef.current?.clearPlayback();
+    playbackStop.current.stopped = true;
+    ttsStreamDoneRef.current = true;
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "barge_in" }));
     }
-    pendingMsg.current = res.message.id;
+    setLevel(0);
+    if (!mutedRef.current && active.current) {
+      go("listening");
+      setHint("Go ahead, I'm listening.");
+    }
   };
 
-  /** Called when nothing was heard: retry, but stop instead of spinning if it keeps failing instantly. */
   const retry = (startedAt: number, why = "I didn't catch that. Go ahead…") => {
     if (!active.current) return;
     emptyStreak.current = Date.now() - startedAt < 800 ? emptyStreak.current + 1 : 0;
     if (emptyStreak.current >= 3) return fail("I can't hear anything. Check that your microphone is allowed and working, then try again.", true);
     setHint(why);
-    setTimeout(() => void listen(), emptyStreak.current ? 600 : 0);
+    setTimeout(() => void listenLoop(), emptyStreak.current ? 600 : 0);
   };
 
-  const listen = async () => {
+  const listenLoop = async () => {
     if (!active.current) return;
     if (mutedRef.current) return go("muted");
+    if (phaseRef.current === "speaking" || phaseRef.current === "preparing") return;
     go("listening");
     chime("listen");
     const startedAt = Date.now();
-    const { serverSpeech } = await capabilities();
-    if (engineRef.current === "device" || !serverSpeech) {
+    const caps = await capabilities();
+
+    if (engineRef.current === "device" || !caps.serverSpeech) {
       if (!deviceSpeechSupported()) return fail("Voice calls need Chrome, Edge or Safari here.");
       setYou("");
-      // Mic level meter alongside the browser's recogniser, so the person sees they're being heard.
-      let meterStop = () => {};
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-        const c = callAudio();
-        const src = c.createMediaStreamSource(stream);
-        const an = c.createAnalyser();
-        src.connect(an);
-        const data = new Uint8Array(an.fftSize);
-        const iv = setInterval(() => {
-          an.getByteTimeDomainData(data);
-          let max = 0;
-          for (const x of data) max = Math.max(max, Math.abs(x - 128));
-          setLevel(Math.min(1, max / 60));
-        }, 80);
-        meterStop = () => (clearInterval(iv), src.disconnect(), stream.getTracks().forEach((t) => t.stop()));
-      } catch (e: any) {
-        if (e?.name === "NotFoundError") return fail("No microphone found. Plug one in and try again.");
-        return fail(
-          inFrame
-            ? "This preview window isn't allowed to use your microphone. Open Amuse in its own tab to call."
-            : "Amuse can't use your microphone. Allow microphone access for this site, then try again.",
-          true,
-        );
-      }
-      if (!active.current || mutedRef.current) return (meterStop(), mutedRef.current ? go("muted") : undefined);
-      setHint("Go ahead, I'm listening.");
       let err = "";
       const text = await recognizeOnce({ onInterim: (t) => t && (setYou(t), setHint("")), stop: stopper.current, onError: (e) => (err = e) });
-      meterStop();
       setLevel(0);
       if (!active.current || mutedRef.current) return mutedRef.current ? go("muted") : undefined;
       if (err === "not-allowed" || err === "service-not-allowed")
         return fail("Amuse can't use your microphone. Allow microphone access for this site, then try again.", true);
-      if ((err === "network" || err === "audio-capture" || err === "language-not-supported") && serverSpeech) {
-        engineRef.current = "natural";
-        return void listen();
-      }
       if (!text) return retry(startedAt, "I didn't catch that. Talk whenever you're ready.");
       chime("heard");
-      return sendUtterance(text);
+      setYou(text);
+      setReply("");
+      go("thinking");
+      const res = await post(`/chats/${chatId}/messages`, { content: text, voice: true });
+      if (res.started === false && !res.steered) {
+        const msg = "I've hit today's usage limit, so I'll pause here.";
+        setReply(msg);
+        await speakOnDevice(msg);
+      }
+      return;
     }
+
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -184,252 +156,220 @@ export function VoiceMode({
       stream.getTracks().forEach((t) => t.stop());
       return mutedRef.current ? go("muted") : undefined;
     }
+
     setHint("Go ahead, I'm listening.");
-    // Voice activity detection: stop ~1.1s after speech ends, give up after 15s of silence.
-    const ctx = callAudio();
-    const src = ctx.createMediaStreamSource(stream);
-    const an = ctx.createAnalyser();
-    src.connect(an);
-    const data = new Uint8Array(an.fftSize);
     let lastLoud = Date.now();
     let spoke = false;
-    const iv = setInterval(() => {
-      an.getByteTimeDomainData(data);
-      let max = 0;
-      for (const v of data) max = Math.max(max, Math.abs(v - 128));
-      setLevel(Math.min(1, max / 60));
-      if (max > 8) {
-        lastLoud = Date.now();
-        if (!spoke) setHint("I'm hearing you…");
-        spoke = true;
-      }
-      if (spoke && Date.now() - lastLoud > 750) stopper.current.stop?.();
-      if (!spoke && Date.now() - startedAt > 15000) stopper.current.stop?.();
-    }, 80);
+
+    const detachMic = audioEngineRef.current
+      ? await audioEngineRef.current.attachMic(stream, (rms) => {
+          if (phaseRef.current === "listening") setLevel(rms);
+          if (rms > 0.14) {
+            lastLoud = Date.now();
+            if (!spoke) setHint("I'm hearing you…");
+            spoke = true;
+            if (phaseRef.current === "speaking" || phaseRef.current === "preparing") {
+              bargeInFramesRef.current += 1;
+              if (bargeInFramesRef.current >= 3) {
+                bargeInFramesRef.current = 0;
+                triggerBargeIn();
+              }
+            }
+          } else {
+            bargeInFramesRef.current = 0;
+          }
+          if (spoke && Date.now() - lastLoud > 750) stopper.current.stop?.();
+          if (!spoke && Date.now() - startedAt > 15000) stopper.current.stop?.();
+        })
+      : () => {};
+
     const r = await recordToBase64(stream, 30000, stopper.current);
-    clearInterval(iv);
+    detachMic();
     setLevel(0);
-    src.disconnect();
     stream.getTracks().forEach((t) => t.stop());
+
     if (!active.current || mutedRef.current) return mutedRef.current ? go("muted") : undefined;
     if (!spoke) return retry(Date.now(), "I didn't hear anything. Talk whenever you're ready.");
+
     chime("heard");
     go("transcribing");
     setHint("");
-    try {
-      const payload = { audio: r.audio, mime: r.mime };
-      const { text } = await post("/voice/transcribe", payload);
-      if (!active.current) return;
-      if (!text?.trim()) return retry(Date.now());
-      await sendUtterance(text.trim());
-    } catch {
-      retry(Date.now(), "Sorry, that didn't come through. Try again?");
-    }
-  };
 
-  const speak = async (say: string) => {
-    if (!active.current) return;
-    setReply(say);
-    setHint("");
-    go("preparing");
-    ((window as any).__amuseSpoken ??= []).push(say);
-    playback.current = { stopped: false };
-    const { serverSpeech } = await capabilities();
-    let spoken = false;
-    if (engineRef.current === "device" && "speechSynthesis" in window) {
-      voiceStats().engine = "device";
-      await speakSentences(say, { stop: playback.current, onStart: () => active.current && go("speaking"), onLevel: setLevel });
-      spoken = true;
-    } else if (serverSpeech) {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "utterance_end", audio: r.audio, mime: r.mime, voice }));
+    } else {
       try {
-        await speakChunks(
-          say,
-          async (t) => {
-            const resp = await fetch("/api/voice/speak", {
-              method: "POST",
-              credentials: "include",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ text: t, voice }),
-            });
-            if (!resp.ok) throw new Error("speak failed");
-            return resp.arrayBuffer();
-          },
-          { stop: playback.current, onStart: () => active.current && go("speaking"), onLevel: setLevel },
-        );
-        spoken = true;
-      } catch (e) {
-        if (voiceStats().blocked) {
-          if (!active.current) return;
-          setHint("Your browser blocked sound. Tap anywhere to let me speak.");
-        }
+        const { text } = await post("/voice/transcribe", { audio: r.audio, mime: r.mime });
+        if (!active.current || mutedRef.current) return;
+        if (!text?.trim()) return retry(Date.now());
+        setYou(text);
+        setReply("");
+        go("thinking");
+        await post(`/chats/${chatId}/messages`, { content: text, voice: true });
+      } catch {
+        if (active.current) fail("Transcription failed. Check that your speech service is running.");
       }
     }
-    if (!spoken && active.current && !playback.current.stopped) {
-      go("speaking");
-      await speakOnDevice(say);
-    }
-    if (active.current && !playback.current.stopped) void listen();
-  };
-
-  const drainStreamQueue = async () => {
-    if (streamPlaying.current) return;
-    streamPlaying.current = true;
-    playback.current = { stopped: false };
-    try {
-      const ac = callAudio();
-      await ac.resume().catch(() => undefined);
-      while (active.current && !playback.current.stopped) {
-        const next = streamQueue.current.shift();
-        if (!next) {
-          if (streamDone.current) break;
-          await new Promise((r) => setTimeout(r, 40));
-          continue;
-        }
-        const buf = await next;
-        if (!buf || !active.current || playback.current.stopped) continue;
-        const decoded = await ac.decodeAudioData(buf.slice(0));
-        if (!active.current || playback.current.stopped) break;
-        if (phaseRef.current !== "speaking") go("speaking");
-        await new Promise<void>((resolve) => {
-          const src = ac.createBufferSource();
-          src.buffer = decoded;
-          src.connect(ac.destination);
-          playback.current.current = src;
-          setLevel(0.6);
-          src.onended = () => {
-            setLevel(0);
-            resolve();
-          };
-          src.start();
-        });
-      }
-    } finally {
-      streamPlaying.current = false;
-      setLevel(0);
-      if (active.current && !playback.current.stopped && streamDone.current) void listen();
-    }
-  };
-
-  const enqueueClause = (rawClause: string) => {
-    const clean = cleanForSpeech(rawClause);
-    if (!clean) return;
-    streamUsed.current = true;
-    if (phaseRef.current === "thinking") go("preparing");
-    const p = fetch("/api/voice/speak", {
-      method: "POST",
-      credentials: "include",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: clean, voice }),
-    })
-      .then((resp) => (resp.ok ? resp.arrayBuffer() : null))
-      .catch(() => null);
-    streamQueue.current.push(p);
-    void drainStreamQueue();
   };
 
   const interrupt = () => {
-    playback.current.stopped = true;
-    streamQueue.current = [];
-    streamBuf.current = "";
-    streamDone.current = true;
-    try {
-      playback.current.current?.stop();
-    } catch {
-      /* already stopped */
-    }
-    if ("speechSynthesis" in window) speechSynthesis.cancel();
-    setLevel(0);
-    void listen();
+    triggerBargeIn();
+    void listenLoop();
   };
 
   const toggleMute = () => {
-    const m = !mutedRef.current;
-    mutedRef.current = m;
-    setMuted(m);
-    if (m) {
-      if (phaseRef.current === "listening") stopper.current.stop?.();
-      if (phaseRef.current === "listening") go("muted");
-    } else if (phaseRef.current === "muted") void listen();
+    const next = !mutedRef.current;
+    mutedRef.current = next;
+    setMuted(next);
+    if (next) {
+      stopper.current.stop?.();
+      triggerBargeIn();
+      go("muted");
+    } else if (active.current) {
+      void listenLoop();
+    }
   };
 
-  useEvent(
-    async (e) => {
-      if (!active.current) return;
-      if (e.type === "status" && phaseRef.current === "thinking") return setStatus(String(e.status ?? ""));
-      if (e.type === "delta" && e.chatId === chatId && pendingMsg.current != null && engineRef.current !== "device") {
-        const chunk = String(e.text ?? "");
-        streamRaw.current += chunk;
-        streamBuf.current += chunk;
-        setReply(
-          streamRaw.current
-            .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
-            .trim()
-            .slice(0, 1200),
-        );
-        const opens = (streamRaw.current.match(/<think>/gi) ?? []).length;
-        const closes = (streamRaw.current.match(/<\/think>/gi) ?? []).length;
-        if (opens > closes) return;
-        streamBuf.current = streamBuf.current.replace(/<think>[\s\S]*?<\/think>/gi, "");
-        while (true) {
-          const m = streamBuf.current.match(/^(.*?[.!?](?:\s+|$)|.*?\n)/s);
-          if (!m || m[0].trim().length < 20) break;
-          const clause = m[0];
-          streamBuf.current = streamBuf.current.slice(clause.length);
-          enqueueClause(clause);
-        }
-        return;
-      }
-      if (e.type !== "message_done" || e.chatId !== chatId || pendingMsg.current == null) return;
-      pendingMsg.current = null;
-      if (streamUsed.current) {
-        const tail = streamBuf.current.trim();
-        streamBuf.current = "";
-        if (tail) enqueueClause(tail);
-        streamDone.current = true;
-        void drainStreamQueue();
-        return;
-      }
-      const r = await fetch(`/api/chats/${chatId}/messages`, { credentials: "include" }).then((x) => x.json());
-      const last = [...r.messages].reverse().find((m: any) => m.role === "assistant");
-      const say = cleanForSpeech(last?.content ?? "").slice(0, 1200) || "Done.";
-      await speak(say);
-    },
-    [chatId, voice],
-  );
-
   useEffect(() => {
-    if (open) {
-      active.current = true;
-      emptyStreak.current = 0;
-      engineRef.current = voiceEngine();
-      mutedRef.current = false;
-      setMuted(false);
-      setYou("");
-      setReply("");
-      setHint("");
-      setFrameFix(false);
-      go("connecting");
-      if (engineRef.current === "natural") void post("/voice/warm", {}).catch(() => undefined);
-      void callAudio()
-        .resume()
-        .catch(() => undefined);
-      void listen();
-    }
-    return () => {
-      if (active.current) chime("end");
-      active.current = false;
-      stopper.current.stop?.();
-      playback.current.stopped = true;
-      streamQueue.current = [];
-      streamBuf.current = "";
-      streamRaw.current = "";
-      streamDone.current = true;
-      streamUsed.current = false;
+    if (!open) return;
+    active.current = true;
+    mutedRef.current = false;
+    setMuted(false);
+    setYou("");
+    setReply("");
+    setHint("");
+    setFrameFix(false);
+    setStatus("");
+    engineRef.current = voiceEngine();
+    go("connecting");
+
+    const acquireWakeLock = async () => {
       try {
-        playback.current.current?.stop();
+        if ("wakeLock" in navigator && !wakeLockRef.current) {
+          wakeLockRef.current = await navigator.wakeLock.request("screen");
+        }
       } catch {
-        /* already stopped */
+        // Wake lock is best-effort and unsupported in some contexts.
       }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && active.current) void acquireWakeLock();
+    };
+    void acquireWakeLock();
+    document.addEventListener("visibilitychange", onVisibility);
+
+    let disposed = false;
+    void (async () => {
+      const eng = await createDuplexAudioEngine({
+        onPlaybackRms: (rms, queuedSamples) => {
+          if (disposed) return;
+          if (phaseRef.current === "speaking") {
+            setLevel(rms);
+            voiceStats().peakOut = Math.max(voiceStats().peakOut, Math.round(rms * 128));
+          }
+          if (ttsStreamDoneRef.current && queuedSamples === 0 && phaseRef.current === "speaking" && active.current && !mutedRef.current) {
+            setLevel(0);
+            void listenLoop();
+          }
+        },
+      });
+      if (disposed) {
+        eng.dispose();
+        return;
+      }
+      audioEngineRef.current = eng;
+
+      const caps = await capabilities();
+      if (caps.serverSpeech && caps.duplexVoice !== false && engineRef.current !== "device") {
+        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        const ws = new WebSocket(`${proto}//${location.host}/api/voice/ws`);
+        ws.binaryType = "arraybuffer";
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          if (!active.current) return ws.close();
+          ws.send(JSON.stringify({ type: "start", chatId, voice }));
+        };
+
+        ws.onmessage = async (ev) => {
+          if (!active.current) return;
+          if (ev.data instanceof ArrayBuffer) {
+            if (phaseRef.current !== "speaking") go("speaking");
+            ttsStreamDoneRef.current = false;
+            audioEngineRef.current?.pushPcm16(ev.data, sampleRateRef.current);
+            return;
+          }
+          let msg: any;
+          try {
+            msg = JSON.parse(String(ev.data));
+          } catch {
+            return;
+          }
+          if (msg.type === "ready") {
+            sampleRateRef.current = Number(msg.sampleRate) || 24000;
+            if (Array.isArray(msg.heldResults) && msg.heldResults.length > 0) {
+              const latest = msg.heldResults[msg.heldResults.length - 1];
+              setReply(latest.summary ?? "");
+            }
+            void listenLoop();
+          } else if (msg.type === "transcript") {
+            if (!msg.text?.trim()) {
+              retry(Date.now());
+            } else {
+              setYou(msg.text);
+              setReply("");
+              go("thinking");
+            }
+          } else if (msg.type === "text_delta") {
+            setReply((prev) => cleanForSpeech(prev + (msg.delta ?? "")));
+          } else if (msg.type === "tts_start") {
+            sampleRateRef.current = Number(msg.sampleRate) || 24000;
+            ttsStreamDoneRef.current = false;
+            go("preparing");
+          } else if (msg.type === "tts_end") {
+            ttsStreamDoneRef.current = true;
+          } else if (msg.type === "turn_done") {
+            if (msg.text) setReply(cleanForSpeech(msg.text));
+            if (ttsStreamDoneRef.current && phaseRef.current !== "speaking" && !mutedRef.current) {
+              void listenLoop();
+            }
+          } else if (msg.type === "background_result") {
+            setReply(cleanForSpeech(msg.summary ?? ""));
+            if (engineRef.current === "device") {
+              await speakSentences(cleanForSpeech(msg.summary ?? ""), {
+                stop: playbackStop.current,
+                onStart: () => active.current && go("speaking"),
+                onLevel: setLevel,
+              });
+            }
+          } else if (msg.type === "error") {
+            setHint(msg.message ?? "Voice error");
+            if (!mutedRef.current && active.current) void listenLoop();
+          }
+        };
+
+        ws.onerror = () => {
+          if (active.current && phaseRef.current === "connecting") {
+            fail("Could not connect to the voice WebSocket.");
+          }
+        };
+      } else {
+        void listenLoop();
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      active.current = false;
+      document.removeEventListener("visibilitychange", onVisibility);
+      void wakeLockRef.current?.release().catch(() => undefined);
+      wakeLockRef.current = null;
+      stopper.current.stop?.();
+      playbackStop.current.stopped = true;
+      wsRef.current?.close();
+      wsRef.current = null;
+      audioEngineRef.current?.dispose();
+      audioEngineRef.current = null;
       if ("speechSynthesis" in window) speechSynthesis.cancel();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -440,6 +380,7 @@ export function VoiceMode({
   const ringColor = phase === "speaking" || phase === "preparing" ? "#3b82f6" : phase === "error" ? "#ef4444" : phase === "muted" ? "#9ca3af" : "#22c55e";
   const statusLine = /^is /i.test(status) ? `${name} ${status}…` : status;
   const sub = phase === "muted" ? "Your mic is off. Tap the mic to talk." : phase === "thinking" && status ? statusLine : hint;
+
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-[var(--bg)] py-10"
@@ -503,7 +444,7 @@ export function VoiceMode({
                 emptyStreak.current = 0;
                 setFrameFix(false);
                 void callAudio().resume();
-                void listen();
+                void listenLoop();
               }}
               className="rounded-full bg-[var(--card)] px-4 py-2 text-sm hover:bg-[var(--hover)]"
             >

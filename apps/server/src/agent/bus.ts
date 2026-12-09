@@ -11,7 +11,8 @@ export type AmuseEvent =
   | { type: "activity"; activity: unknown }
   | { type: "browser"; session: unknown }
   | { type: "notification"; notification: unknown }
-  | { type: "refresh"; what: string };
+  | { type: "refresh"; what: string }
+  | { type: "voice_background_settled"; runId: number; held: boolean };
 
 const emitter = new EventEmitter();
 emitter.setMaxListeners(0);

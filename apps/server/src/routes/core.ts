@@ -37,15 +37,16 @@ import { formatMeetingSessionMarkdown, pollExternalEvents, slugifyTitle } from "
 import { resolveApproval } from "../agent/sentinel";
 import { DAILY_LIMIT, getUsage, record } from "../agent/usage";
 import { deleteFile, ensureUserSetup, getMainChatId, listFiles, readFile, today, writeFile } from "../agent/workspace";
-import { jsonCompletion, MODELS, imageOpenai, openai, transcribeOpenai } from "../lib/ai";
+import { jsonCompletion, MODELS, imageOpenai, openai } from "../lib/ai";
 import { forgetSetup, idParam, requireAuth, uid } from "./helpers";
 
 const router: IRouter = Router();
 router.use(requireAuth);
 
 // ---------- me / agent ----------
-router.get("/capabilities", (_req, res) => {
-  res.json({ serverSpeech: true });
+router.get("/capabilities", async (_req, res) => {
+  const { speechProtocol } = await import("../lib/config");
+  res.json({ serverSpeech: true, duplexVoice: true, speechProtocol });
 });
 
 router.get("/me", async (req, res) => {
@@ -681,9 +682,8 @@ router.post("/meetings/ingest", async (req, res) => {
     const buf = Buffer.from(body.audioBase64, "base64");
     const mime = typeof body.mimeType === "string" ? body.mimeType : "audio/webm";
     const filename = typeof body.filename === "string" ? body.filename : "meeting.webm";
-    const file = new File([buf], filename, { type: mime });
-    const tr = await transcribeOpenai.audio.transcriptions.create({ model: MODELS.transcribe, file });
-    transcript = tr.text?.trim() ?? "";
+    const { getSpeechProvider } = await import("../lib/speechProvider");
+    transcript = (await getSpeechProvider().transcribe(buf, { mime, filename })).trim();
   }
   if (!transcript) {
     res.status(400).json({ error: "Either transcript or audioBase64 is required." });

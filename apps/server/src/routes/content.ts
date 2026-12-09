@@ -21,7 +21,8 @@ import { controlSession } from "../agent/tools/browser";
 import { postEvent } from "../agent/tools/connectors";
 import { record } from "../agent/usage";
 import { getMainChatId } from "../agent/workspace";
-import { MODELS, speechSeconds, synthesizeSpeech, transcribeOpenai } from "../lib/ai";
+import { speechSeconds, synthesizeSpeech } from "../lib/ai";
+import { getSpeechProvider } from "../lib/speechProvider";
 import { confirmCredentialDestination, deleteCredential, isAuthHeader, listCredentials, normalizeHost, storeCredential, updateCredential } from "../lib/vault";
 import { idParam, requireAuth, uid } from "./helpers";
 
@@ -1256,34 +1257,13 @@ router.post("/browser/:id/control", async (req, res) => {
 // ---------- voice ----------
 let whisperWarmed = false;
 
-/** A 1-second silent WAV (16 kHz mono PCM) used to force the transcription model to load. */
-function silentWav(): Buffer<ArrayBuffer> {
-  const samples = 16000;
-  const buf = Buffer.alloc(44 + samples * 2);
-  buf.write("RIFF", 0);
-  buf.writeUInt32LE(36 + samples * 2, 4);
-  buf.write("WAVE", 8);
-  buf.write("fmt ", 12);
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(1, 22);
-  buf.writeUInt32LE(16000, 24);
-  buf.writeUInt32LE(32000, 28);
-  buf.writeUInt16LE(2, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write("data", 36);
-  buf.writeUInt32LE(samples * 2, 40);
-  return buf;
-}
-
 router.post("/voice/warm", async (_req, res) => {
   // Fire-and-forget: load the Whisper model now so the first real transcription in a call
   // doesn't pay the cold-start reload. Never blocks or fails the client.
   if (!whisperWarmed) {
     void (async () => {
       try {
-        const file = new File([silentWav()], "warm.wav", { type: "audio/wav" });
-        await transcribeOpenai.audio.transcriptions.create({ model: MODELS.transcribe, file });
+        await getSpeechProvider().warm();
         whisperWarmed = true;
       } catch {}
     })();
@@ -1300,12 +1280,10 @@ router.post("/voice/transcribe", async (req, res) => {
     return;
   }
   const buf = Buffer.from(b64, "base64");
-  const ext = mime.includes("mp4") ? "mp4" : mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : "webm";
-  const file = new File([buf], `speech.${ext}`, { type: mime });
   try {
-    const r = await transcribeOpenai.audio.transcriptions.create({ model: MODELS.transcribe, file });
+    const text = await getSpeechProvider().transcribe(buf, { mime });
     await record(userId, { audioSeconds: Math.max(1, Math.round(buf.length / 16000)) });
-    res.json({ text: r.text });
+    res.json({ text });
   } catch (e) {
     res.status(502).json({ error: (e as Error).message });
   }

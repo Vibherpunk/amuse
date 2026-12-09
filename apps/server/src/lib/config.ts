@@ -44,13 +44,39 @@ function loadVoiceMap(): Record<string, string> {
 }
 export const speechVoiceMap = loadVoiceMap();
 
+/** Voice protocol: "openai" (default, OpenAI / Speaches WAV) or "vibherpunk-mlx" (/transcribe + streaming 24 kHz int16 PCM /synth). */
+export type SpeechProtocol = "openai" | "vibherpunk-mlx";
+export function parseSpeechProtocol(raw = process.env.AMUSE_SPEECH_PROTOCOL): SpeechProtocol {
+  const norm = (raw || "openai").trim().toLowerCase();
+  return norm === "vibherpunk-mlx" ? "vibherpunk-mlx" : "openai";
+}
+export const speechProtocol: SpeechProtocol = parseSpeechProtocol();
+export const speechSilenceTrim = process.env.AMUSE_SPEECH_SILENCE_TRIM !== "0" && process.env.AMUSE_SPEECH_SILENCE_TRIM !== "false";
+export const speechSampleRate = Number(process.env.AMUSE_SPEECH_SAMPLE_RATE) || 24000;
+
 export const MODELS = {
   agent: process.env.AMUSE_AGENT_MODEL ?? "gpt-6.2-sol",
   fast: process.env.AMUSE_FAST_MODEL ?? "gpt-6-luna",
+  voiceTier1: process.env.AMUSE_VOICE_TIER1_MODEL ?? process.env.AMUSE_FAST_MODEL ?? "gpt-6-luna",
   image: process.env.AMUSE_IMAGE_MODEL ?? "gpt-image-2",
   transcribe: process.env.AMUSE_TRANSCRIBE_MODEL ?? (voiceLane === "kyutai" ? "kyutai-stt-1b-en_fr" : "gpt-4o-mini-transcribe"),
   speech: process.env.AMUSE_SPEECH_MODEL ?? (voiceLane === "kyutai" ? "kyutai-tts-1.6b-en_fr" : "gpt-4o-mini-tts"),
 };
+
+/** 3-tier failover model chain for Tier 1 voice turns. */
+export function parseVoiceFailoverModels(raw = process.env.AMUSE_VOICE_TIER1_FAILOVER_MODELS): string[] {
+  const defaults = [MODELS.voiceTier1, MODELS.fast, MODELS.agent];
+  const parsed = raw
+    ? raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : defaults;
+  return Array.from(new Set(parsed)).slice(0, 3);
+}
+export const voiceFailoverModels = parseVoiceFailoverModels();
+export const voiceSnapshotMaxTokens = Math.max(100, Math.min(800, Number(process.env.AMUSE_VOICE_SNAPSHOT_MAX_TOKENS) || 400));
+export const voicePrewarmEnabled = process.env.AMUSE_VOICE_PREWARM !== "0" && process.env.AMUSE_VOICE_PREWARM !== "false";
 
 /** Where Amuse keeps local state that isn't in Postgres (the vault key). */
 export const dataDir = path.resolve(process.env.AMUSE_DATA_DIR ?? path.join(import.meta.dirname, "../../../.data"));

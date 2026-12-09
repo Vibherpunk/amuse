@@ -492,3 +492,22 @@ export const documentsTable = pgTable(
   },
   (t) => [index("documents_user_updated").on(t.userId, t.updatedAt)],
 );
+
+/** Tier 2 voice-dispatched run results held when the voice WebSocket disconnects before delivery. */
+export const voiceHeldResultsTable = pgTable(
+  "voice_held_results",
+  {
+    id: serial("id").primaryKey(),
+    userId: userRef(),
+    chatId: integer("chat_id")
+      .notNull()
+      .references(() => chatsTable.id, { onDelete: "cascade" }),
+    runId: integer("run_id").references(() => runsTable.id, { onDelete: "set null" }),
+    sessionId: varchar("session_id", { length: 120 }).notNull(),
+    summary: text("summary").notNull(),
+    status: varchar("status", { length: 16 }).notNull().default("pending"), // pending | delivered | expired
+    deliveredAt: ts("delivered_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("voice_held_results_user_status").on(t.userId, t.status, t.createdAt)],
+);
