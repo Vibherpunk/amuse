@@ -270,6 +270,7 @@ export function VoiceMode({
     if (!open) return;
     active.current = true;
     mutedRef.current = false;
+    bargeInPendingRef.current = false;
     setMuted(false);
     setYou("");
     setReply("");
@@ -401,9 +402,14 @@ export function VoiceMode({
         };
 
         ws.onerror = () => {
+          bargeInPendingRef.current = false;
           if (active.current && phaseRef.current === "connecting") {
             fail("Could not connect to the voice WebSocket.");
           }
+        };
+
+        ws.onclose = () => {
+          bargeInPendingRef.current = false;
         };
       } else {
         void listenLoop();
@@ -413,6 +419,7 @@ export function VoiceMode({
     return () => {
       disposed = true;
       active.current = false;
+      bargeInPendingRef.current = false;
       document.removeEventListener("visibilitychange", onVisibility);
       void wakeLockRef.current?.release().catch(() => undefined);
       wakeLockRef.current = null;
