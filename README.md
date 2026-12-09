@@ -18,7 +18,7 @@ This repo is a public snapshot of a privately run, customized build of Amuse. Th
 - **Provider and model changes for local inference** - upstream assumes a single hosted API. This fork generalizes the provider layer: local OpenAI-compatible servers (oMLX, LM Studio) are first-class providers alongside cloud ones, over both the Responses API and Chat Completions, and model calls can route through a local redacting egress gate on the way out. Requests to the gate use a plain HTTP client because the gate rejects browser-style request headers.
 - **Compaction fallback** - when summarizing an over-long chat history fails, the run falls back to trimming the history instead of failing; structured compaction summaries preserve facts, decisions, tool outcomes, and open items.
 - **Run-completion guards** - the agent loop no longer ends runs silently: if a run exhausts its tool steps without producing an answer, a low-effort wrap-up pass (with a trimmed-context retry) answers from gathered results; a run may not end on a stalled promise to act without acting; identical repeated tool calls and duplicate same-run `doc_create` calls return earlier results instead of looping; generation requests support per-call reasoning effort and anti-repetition penalties; and the history-trim fallback pins the original task statement and current request.
-- **3-tier approval autonomy & env-driven host config** - Settings -> Permissions exposes `Standard` (default), `Relaxed`, and `Autonomous` approval levels (always prompting on purchases and core instruction file deletions), while `AMUSE_ALLOWED_HOSTS`, `AMUSE_RUNTIME_NOTE`, and `AMUSE_HOST_PORT` configure local host allowlists, prompt runtime notes, and Docker port mappings without editing source files.
+- **3-tier approval autonomy & env-driven host config** - Settings -> Permissions exposes `Standard` (default), `Relaxed`, and `Autonomous` approval levels (always prompting on purchases and core instruction file deletions), while `AMUSE_ALLOWED_HOSTS`, `AMUSE_ALLOW_TAILNET`, `AMUSE_TAILNET_IP` (via `docker-compose.tailnet.yml`), `AMUSE_RUNTIME_NOTE`, and `AMUSE_HOST_PORT` configure host allowlists, opt-in Tailscale tailnet UI access, prompt runtime notes, and Docker port mappings without editing source files.
 
 ### Models this build has been run and tested on
 
@@ -67,6 +67,42 @@ docker compose up -d --build
 
 Open **http://localhost:3000** and hatch your agent. Compose starts PostgreSQL alongside Amuse and
 publishes the app on `127.0.0.1` only.
+
+## Remote access over Tailscale (tailnet only)
+
+Amuse has **no login**, so never publish it on `0.0.0.0`, your LAN, or the public internet (including
+Tailscale Funnel). To reach the Amuse UI from your phone or another device on your private tailnet:
+
+### Option A — Tailscale Serve HTTPS (recommended for phones)
+
+Keeps Docker bound strictly to `127.0.0.1` and serves Amuse over trusted tailnet HTTPS (required by
+mobile browsers for microphone access in Voice Mode):
+
+```sh
+# 1. Enable tailnet host acceptance in .env (or list your exact hostname in AMUSE_ALLOWED_HOSTS)
+AMUSE_ALLOW_TAILNET=1
+
+# 2. Restart Amuse, then publish tailnet-only HTTPS (never `tailscale funnel`)
+tailscale serve --bg --https=8448 http://127.0.0.1:${AMUSE_HOST_PORT:-3000}
+```
+
+Open `https://<your-host>.<your-tailnet>.ts.net:8448` from your phone while connected to Tailscale.
+If you also want direct `http://<tailscale-ip>:<port>` access while keeping Docker on `127.0.0.1`,
+add a tailnet-only TCP forward: `tailscale serve --bg --tcp=${AMUSE_HOST_PORT:-3000} tcp://127.0.0.1:${AMUSE_HOST_PORT:-3000}`.
+
+### Option B — Direct Tailscale IP binding with Docker Compose
+
+Use the opt-in [`docker-compose.tailnet.yml`](docker-compose.tailnet.yml) overlay to publish Amuse on
+both `127.0.0.1` and your host's Tailscale IPv4 (while keeping LAN and public interfaces closed):
+
+```sh
+AMUSE_TAILNET_IP=$(tailscale ip -4) \
+  docker compose -f docker-compose.yml -f docker-compose.tailnet.yml up -d
+```
+
+Then open `http://<tailscale-ip>:<port>` from a device on your tailnet. As defense in depth, Amuse
+unconditionally refuses public Tailscale Funnel requests (`Tailscale-Funnel-Request`) and requests
+from public internet client IP addresses even when `AMUSE_ALLOW_TAILNET=1` is enabled.
 
 ## From source
 

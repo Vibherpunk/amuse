@@ -1,0 +1,16 @@
+# Opt-in Tailscale tailnet binding overlay.
+# Publishes Amuse on your Tailscale IP alongside 127.0.0.1 — never 0.0.0.0 or LAN/public interfaces.
+# For phone browsers using Voice Mode / microphone, prefer `tailscale serve` HTTPS instead so the
+# page loads in a secure context while Docker stays bound to 127.0.0.1 only.
+#
+# Usage:
+#   AMUSE_TAILNET_IP=$(tailscale ip -4) docker compose -f docker-compose.yml -f docker-compose.tailnet.yml up -d
+# Or with docker-compose.override.yml:
+#   AMUSE_TAILNET_IP=$(tailscale ip -4) docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.tailnet.yml up -d
+services:
+  amuse:
+    environment:
+      AMUSE_ALLOW_TAILNET: "${AMUSE_ALLOW_TAILNET:-1}"
+      AMUSE_TAILNET_IP: "${AMUSE_TAILNET_IP:?Set AMUSE_TAILNET_IP to your Tailscale IPv4 from 'tailscale ip -4' (never 0.0.0.0)}"
+    ports:
+      - "${AMUSE_TAILNET_IP:?Set AMUSE_TAILNET_IP to your Tailscale IPv4 from 'tailscale ip -4' (never 0.0.0.0)}:${AMUSE_HOST_PORT:-3000}:3000"

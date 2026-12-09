@@ -13,7 +13,8 @@ await runMigrations(process.env.AMUSE_MIGRATIONS_DIR ?? path.resolve(import.meta
 const { default: app } = await import("./app");
 const { logger } = await import("./lib/logger");
 const { startScheduler } = await import("./agent/scheduler");
-const { MODELS } = await import("./lib/config");
+const { MODELS, allowedHosts, allowTailnet } = await import("./lib/config");
+const { isTailnetIp, normalizeHostHeader } = await import("./lib/tailnet");
 
 const port = Number(process.env.PORT ?? 3000);
 // Docker sets HOST=0.0.0.0 inside the container; docker-compose.yml publishes the port on 127.0.0.1 only.
@@ -21,11 +22,26 @@ const host = process.env.HOST ?? "127.0.0.1";
 const { hasActionEvidence, interruptedRun, isLoopback, recoveryDecision, scheduledRunState, skippedOccurrence } = await import("./agent/robustness");
 const { historyToolNames, replayParts } = await import("./agent/history");
 if (process.env.AMUSE_CONTAINER === "1")
-  logger.info({ host }, "Running in a container. Amuse has no login, so publish its port on 127.0.0.1 only (docker-compose.yml does).");
-else if (!isLoopback(host))
+  logger.info(
+    { host, allowTailnet },
+    "Running in a container. Amuse has no login; publish on 127.0.0.1 (or opt-in tailnet-only via tailscale serve or docker-compose.tailnet.yml), never 0.0.0.0 or Tailscale Funnel.",
+  );
+else if (isTailnetIp(host)) {
+  logger.info(
+    { host, allowTailnet },
+    "Bound to a Tailscale tailnet address (off the public internet and LAN). Amuse has no login, so devices on your tailnet that can reach this port control the agent.",
+  );
+  const normalizedBindHost = normalizeHostHeader(host, { allowUnbracketedIpv6: true });
+  if (!allowTailnet && (!normalizedBindHost || !allowedHosts.includes(normalizedBindHost))) {
+    logger.warn(
+      { host },
+      "Requests to this tailnet address will return HTTP 403 until AMUSE_ALLOW_TAILNET=1 is set or the host is added to AMUSE_ALLOWED_HOSTS.",
+    );
+  }
+} else if (!isLoopback(host))
   logger.warn(
     { host },
-    "WARNING: Amuse has no authentication. Non-loopback binding exposes full control; restrict access with a loopback port mapping or firewall.",
+    "WARNING: Amuse has no authentication. Non-loopback binding exposes full control; restrict access with a loopback or Tailscale-only mapping or firewall.",
   );
 const { db, activityTable, agentsTable, chatsTable, messagesTable, runsTable, approvalsTable, scheduledTasksTable, settingsTable } = await import("@amuse/db");
 const { and, eq, inArray } = await import("drizzle-orm");
@@ -95,6 +111,7 @@ app.listen(port, host, (err) => {
     logger.error({ err }, "Error listening on port");
     process.exit(1);
   }
-  logger.info({ url: `http://localhost:${port}`, model: MODELS.agent }, "Amuse is running");
+  const listenHost = isTailnetIp(host) ? (host.includes(":") && !host.startsWith("[") ? `[${host}]` : host) : "localhost";
+  logger.info({ url: `http://${listenHost}:${port}`, model: MODELS.agent }, "Amuse is running");
   startScheduler();
 });
