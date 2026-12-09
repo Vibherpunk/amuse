@@ -277,18 +277,29 @@ for (const [id, g] of Object.entries(GIFS)) {
   if (g.voiceTurns) {
     const turns = await Promise.all(g.voiceTurns.map((f) => fs.readFile(path.join(import.meta.dirname, "fixtures", f), "base64")));
     await ctx.addInitScript((turns) => {
+      let ac = null;
+      let dest = null;
+      let curTurn = 0;
+      const playTurn = async (idx) => {
+        const b64 = turns[idx];
+        if (!b64 || !ac || !dest) return;
+        const src = ac.createBufferSource();
+        src.buffer = await ac.decodeAudioData(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
+        src.connect(dest);
+        src.start();
+      };
+      Object.defineProperty(window, "__voiceTurn", {
+        get: () => curTurn,
+        set: (v) => {
+          curTurn = v;
+          void playTurn(v);
+        },
+      });
       navigator.mediaDevices.getUserMedia = async () => {
-        const ac = new AudioContext();
+        ac ??= new AudioContext();
         await ac.resume();
-        const dest = ac.createMediaStreamDestination();
-        // The take sets window.__voiceTurn before each listening turn.
-        const b64 = turns[window.__voiceTurn ?? 0];
-        if (b64) {
-          const src = ac.createBufferSource();
-          src.buffer = await ac.decodeAudioData(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
-          src.connect(dest);
-          src.start();
-        }
+        dest ??= ac.createMediaStreamDestination();
+        void playTurn(curTurn);
         return dest.stream;
       };
     }, turns);

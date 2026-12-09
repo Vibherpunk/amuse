@@ -163,9 +163,10 @@ export async function textCompletion(system: string, user: string) {
   return { text: r.text, tokensIn: r.tokensIn, tokensOut: r.tokensOut };
 }
 
-/** Text to speech. Returns WAV audio. */
+/** Text to speech. Returns WAV audio (supports both openai and vibherpunk-mlx protocols). */
 export async function synthesizeSpeech(text: string, voice = "alloy"): Promise<Buffer> {
-  const res = await speechOpenai.audio.speech.create({ model: MODELS.speech, voice: mapSpeechVoice(voice) as any, input: text, response_format: "wav" });
+  const { getSpeechProvider } = await import("./speechProvider");
+  const audio = await getSpeechProvider().synthesizeWav(text, { voice });
   // Agent podcasts may fail after some segments. Meter each completed call, not the whole podcast.
   // Voice HTTP routes already meter their single call.
   const userId = audioOwner.getStore();
@@ -173,7 +174,7 @@ export async function synthesizeSpeech(text: string, voice = "alloy"): Promise<B
     const { record } = await import("../agent/usage");
     await record(userId, { audioSeconds: speechSeconds(text) });
   }
-  return Buffer.from(await res.arrayBuffer());
+  return audio;
 }
 
 /** Rough spoken duration of text, for usage metering (about 2.5 words per second). */

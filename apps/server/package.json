@@ -22,13 +22,15 @@
     "pino-http": "^10.5.0",
     "playwright-core": "^1.65.0",
     "quickjs-emscripten": "^0.32.0",
-    "undici": "7.30.2"
+    "undici": "7.30.2",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "catalog:",
     "@types/nodemailer": "^8.0.2",
     "@types/pdfkit": "^0.17.7",
+    "@types/ws": "^8.18.2",
     "esbuild": "0.28.2",
     "esbuild-plugin-pino": "^2.3.3",
     "pino-pretty": "^13.2.0",

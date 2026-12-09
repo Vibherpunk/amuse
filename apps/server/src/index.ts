@@ -106,11 +106,17 @@ await db.transaction(async (tx) => {
   await tx.update(agentsTable).set({ status: "Idle" });
 });
 
-app.listen(port, host, (err) => {
-  if (err) {
-    logger.error({ err }, "Error listening on port");
-    process.exit(1);
-  }
+const http = await import("node:http");
+const server = http.createServer(app);
+const { attachVoiceWebSocket } = await import("./routes/voiceWs");
+attachVoiceWebSocket(server);
+
+server.on("error", (err) => {
+  logger.error({ err }, "Error listening on port");
+  process.exit(1);
+});
+
+server.listen(port, host, () => {
   const listenHost = isTailnetIp(host) ? (host.includes(":") && !host.startsWith("[") ? `[${host}]` : host) : "localhost";
   logger.info({ url: `http://${listenHost}:${port}`, model: MODELS.agent }, "Amuse is running");
   startScheduler();

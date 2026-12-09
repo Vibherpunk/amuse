@@ -36,6 +36,13 @@
       "when": 1795400000000,
       "tag": "0004_approval_autonomy",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796778000000,
+      "tag": "0005_voice_held_results",
+      "breakpoints": true
     }
   ]
 }

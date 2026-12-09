@@ -1,7 +1,7 @@
 import { api } from "./api";
 import { splitForSpeech, voiceStats } from "./callAudio";
 
-type Caps = { serverSpeech: boolean };
+type Caps = { serverSpeech: boolean; duplexVoice?: boolean; speechProtocol?: string };
 let caps: Promise<Caps> | null = null;
 export function capabilities() {
   caps ??= api<Caps>("/capabilities").catch(() => ({ serverSpeech: false }));
