@@ -5,6 +5,7 @@ import { AgentAvatar } from "./Creature";
 import { recordToBase64 } from "./Composer";
 import { capabilities, deviceSpeechSupported, recognizeOnce, speakOnDevice, speakSentences, voiceEngine } from "../lib/speech";
 import { callAudio, chime, createDuplexAudioEngine, voiceStats, type DuplexAudioEngine } from "../lib/callAudio";
+import { connectWebRtcBridge, type WebRtcBridgeConnection } from "../lib/voiceBridge";
 
 type Phase = "connecting" | "listening" | "transcribing" | "thinking" | "preparing" | "speaking" | "muted" | "error";
 
@@ -67,6 +68,7 @@ export function VoiceMode({
   const phaseRef = useRef<Phase>("connecting");
   const engineRef = useRef(voiceEngine());
   const wsRef = useRef<WebSocket | null>(null);
+  const bridgeRef = useRef<WebRtcBridgeConnection | null>(null);
   const audioEngineRef = useRef<DuplexAudioEngine | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const detachMicRef = useRef<(() => void) | null>(null);
@@ -258,10 +260,24 @@ export function VoiceMode({
     mutedRef.current = next;
     setMuted(next);
     if (next) {
+      if (bridgeRef.current) {
+        micStreamRef.current?.getAudioTracks().forEach((t) => {
+          t.enabled = false;
+        });
+        go("muted");
+        return;
+      }
       closeMic();
       triggerBargeIn();
       go("muted");
     } else if (active.current) {
+      if (bridgeRef.current) {
+        micStreamRef.current?.getAudioTracks().forEach((t) => {
+          t.enabled = true;
+        });
+        go("listening");
+        return;
+      }
       void listenLoop();
     }
   };
@@ -296,7 +312,34 @@ export function VoiceMode({
     document.addEventListener("visibilitychange", onVisibility);
 
     let disposed = false;
+    const bridgeAbort = new AbortController();
     void (async () => {
+      const caps = await capabilities();
+      if (disposed) return;
+
+      if (caps.voiceBridgeUrl && engineRef.current !== "device") {
+        try {
+          const stream = await ensureOpenMic();
+          if (stream && !disposed && active.current) {
+            const conn = await connectWebRtcBridge(caps.voiceBridgeUrl, stream, {
+              chatId,
+              voice,
+              signal: bridgeAbort.signal,
+            });
+            if (disposed || !active.current) {
+              conn.close();
+              return;
+            }
+            bridgeRef.current = conn;
+            go("listening");
+            setHint("Connected to external voice bridge.");
+            return;
+          }
+        } catch {
+          // External WebRTC bridge unavailable; fall back to Amuse's built-in full-duplex WebSocket lane.
+        }
+      }
+
       const eng = await createDuplexAudioEngine({
         onPlaybackRms: (rms, queuedSamples) => {
           if (disposed) return;
@@ -316,7 +359,6 @@ export function VoiceMode({
       }
       audioEngineRef.current = eng;
 
-      const caps = await capabilities();
       if (caps.serverSpeech && caps.duplexVoice !== false && engineRef.current !== "device") {
         const proto = location.protocol === "https:" ? "wss:" : "ws:";
         const ws = new WebSocket(`${proto}//${location.host}/api/voice/ws`);
@@ -418,11 +460,14 @@ export function VoiceMode({
 
     return () => {
       disposed = true;
+      bridgeAbort.abort();
       active.current = false;
       bargeInPendingRef.current = false;
       document.removeEventListener("visibilitychange", onVisibility);
       void wakeLockRef.current?.release().catch(() => undefined);
       wakeLockRef.current = null;
+      bridgeRef.current?.close();
+      bridgeRef.current = null;
       closeMic();
       playbackStop.current.stopped = true;
       wsRef.current?.close();
