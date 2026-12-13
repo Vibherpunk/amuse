@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AMUSE_DIR="${AMUSE_DIR:-${SCRIPT_DIR}}"
 ENV_FILE="${AMUSE_ENV_FILE:-${AMUSE_DIR}/.env}"
 MODELS_DIR="${AMUSE_MODELS_DIR:-${HOME}/models/omlx}"
-OMLX_URL="${OMLX_URL:-http://127.0.0.1:8000}"
+OMLX_URL="${OMLX_URL:-http://127.0.0.1:8008}"
 if [[ -z "${AMUSE_URL:-}" ]]; then
   env_port=""
   if [[ -f "${ENV_FILE}" ]]; then
