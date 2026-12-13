@@ -71,7 +71,8 @@ publishes the app on `127.0.0.1` only.
 ## Remote access over Tailscale (tailnet only)
 
 Amuse has **no login**, so never publish it on `0.0.0.0`, your LAN, or the public internet (including
-Tailscale Funnel). To reach the Amuse UI from your phone or another device on your private tailnet:
+Tailscale Funnel). To reach the Amuse UI from your phone or another device on your private tailnet
+(full restore and tailnet-only verification steps live in [`docs/TAILSCALE_SERVE.md`](docs/TAILSCALE_SERVE.md)):
 
 ### Option A — Tailscale Serve HTTPS (recommended for phones)
 
