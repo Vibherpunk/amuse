@@ -78,6 +78,7 @@ export function VoiceMode({
   const emptyStreak = useRef(0);
   const sampleRateRef = useRef(24000);
   const ttsStreamDoneRef = useRef(true);
+  const vadThresholdRef = useRef(0.14);
   const bargeInFramesRef = useRef(0);
   const bargeInPendingRef = useRef(false);
   const vadStateRef = useRef<{ spoke: boolean; lastLoud: number; startedAt: number }>({
@@ -147,9 +148,10 @@ export function VoiceMode({
       detachMicRef.current = await audioEngineRef.current.attachMic(stream, (rms) => {
         if (!active.current || mutedRef.current) return;
         const curPhase = phaseRef.current;
+        const threshold = vadThresholdRef.current;
         if (curPhase === "listening") {
           setLevel(rms);
-          if (rms > 0.14) {
+          if (rms > threshold) {
             vadStateRef.current.lastLoud = Date.now();
             if (!vadStateRef.current.spoke) setHint("I'm hearing you…");
             vadStateRef.current.spoke = true;
@@ -158,7 +160,7 @@ export function VoiceMode({
           if (!vadStateRef.current.spoke && Date.now() - vadStateRef.current.startedAt > 15000) stopper.current.stop?.();
         } else if (curPhase === "speaking" || curPhase === "preparing") {
           // Open-mic VAD barge-in: 3 consecutive active frames (~150 ms) cancel TTS and active Tier 1 turn.
-          if (rms > 0.14) {
+          if (rms > threshold) {
             bargeInFramesRef.current += 1;
             if (bargeInFramesRef.current >= 3) {
               bargeInFramesRef.current = 0;
@@ -189,6 +191,7 @@ export function VoiceMode({
     chime("listen");
     const startedAt = Date.now();
     const caps = await capabilities();
+    if (typeof caps.vadThreshold === "number") vadThresholdRef.current = caps.vadThreshold;
 
     if (engineRef.current === "device" || !caps.serverSpeech) {
       if (!deviceSpeechSupported()) return fail("Voice calls need Chrome, Edge or Safari here.");
@@ -315,6 +318,7 @@ export function VoiceMode({
     const bridgeAbort = new AbortController();
     void (async () => {
       const caps = await capabilities();
+      if (typeof caps.vadThreshold === "number") vadThresholdRef.current = caps.vadThreshold;
       if (disposed) return;
 
       if (caps.voiceBridgeUrl && engineRef.current !== "device") {
