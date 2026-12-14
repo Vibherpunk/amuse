@@ -45,8 +45,8 @@ router.use(requireAuth);
 
 // ---------- me / agent ----------
 router.get("/capabilities", async (_req, res) => {
-  const { speechProtocol, voiceBridgeUrl } = await import("../lib/config");
-  res.json({ serverSpeech: true, duplexVoice: true, speechProtocol, voiceBridgeUrl: voiceBridgeUrl ?? null });
+  const { speechProtocol, voiceBridgeUrl, vadThreshold } = await import("../lib/config");
+  res.json({ serverSpeech: true, duplexVoice: true, speechProtocol, voiceBridgeUrl: voiceBridgeUrl ?? null, vadThreshold });
 });
 
 router.get("/me", async (req, res) => {

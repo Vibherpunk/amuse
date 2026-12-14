@@ -218,3 +218,6 @@ export const voiceBridgeUrl = parseVoiceBridgeUrl();
 
 /** Optional bearer token protecting POST /api/worker/v1/chat/completions (AMUSE_WORKER_TOKEN). */
 export const workerToken = process.env.AMUSE_WORKER_TOKEN?.trim() || undefined;
+
+/** VAD (Voice Activity Detection) threshold for microphone input (0.0-1.0). Default 0.14. Lower for quieter mics. */
+export const vadThreshold = Math.max(0.01, Math.min(1.0, Number(process.env.AMUSE_VAD_THRESHOLD) || 0.14));

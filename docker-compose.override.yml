@@ -24,7 +24,7 @@ services:
       AMUSE_TERMINAL_URL: http://host.docker.internal:8124
       AMUSE_WINDMILL_BASE_URL: http://your-server.local:8000
       AMUSE_WINDMILL_WORKSPACE: starter
-      AMUSE_MCP_SERVERS: '[{"name":"composio","transport":"http","url":"http://host.docker.internal:18231/composio/mcp","headers":{"Authorization":"$$env:AMUSE_RELAY_AUTHORIZATION"},"enabled":true},{"name":"windmill","transport":"http","url":"http://your-server.local:8000/api/mcp","headers":{"Authorization":"$$env:AMUSE_WINDMILL_AUTH"},"enabled":true,"allowlist":["list_workspace_items","run_flow","run_script","get_run"]}]'
+      AMUSE_MCP_SERVERS: '[{"name":"composio","transport":"http","url":"http://host.docker.internal:18231/composio/mcp","headers":{"Authorization":"$$env:AMUSE_RELAY_AUTHORIZATION"},"enabled":true},{"name":"windmill","transport":"http","url":"http://your-server.local:8000/api/mcp","headers":{"Authorization":"$$env:AMUSE_WINDMILL_AUTH"},"enabled":true,"allowlist":["list_workspace_items","run_flow","run_script","get_run"]},{"name":"vibehard-phone","transport":"http","url":"https://voice.skidnir.com/mcp","headers":{"Authorization":"$$env:VIBEHARD_PHONE_AUTH"},"enabled":true,"allowlist":["place_call","get_call","voice_health"]}]'
     depends_on:
       speaches:
         condition: service_started
